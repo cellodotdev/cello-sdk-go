@@ -1,0 +1,50 @@
+# Changelog
+
+All notable changes to this module are recorded here, following [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/). The nested modules `contrib/celloprom` and `contrib/cellootel` are tagged with the same version as the root module.
+
+## [Unreleased]
+
+## [0.4.0] - 2026-12-14
+
+### Changed
+
+- Module path `github.com/cellodotdev/cello-sdk-go` (and `/contrib/celloprom`, `/contrib/cellootel`); open source under the Apache License 2.0; no `GOPRIVATE` or git credentials needed.
+- The OpenTelemetry tracer name of `contrib/cellootel` is `github.com/cellodotdev/cello-sdk-go/contrib/cellootel`.
+- Tested against cello 0.3.0.
+
+## [0.3.0] - 2026-12-09
+
+### Added
+
+- `pipeline.Worker.ImagePullSecrets` names the Secrets that pull a stage's image, written as `spec.stages[].worker.imagePullSecrets`.
+- `pipeline.Worker.Env` and `pipeline.Worker.EnvFrom` set environment variables of a stage's worker container from literals, Secrets, ConfigMaps, pod fields and resource limits, written as `spec.stages[].worker.env` and `spec.stages[].worker.envFrom`.
+
+## [0.2.0] - 2026-12-07
+
+### Added
+
+- Queue scope: `CELLO_WORKER_NAMESPACE` and `CELLO_WORKER_PIPELINE` scope the worker to one pipeline stage's queue, sent as the registration `scope`. Both or neither must be set.
+- `CELLO_WORKER_DRAIN_TIMEOUT_SECONDS` (1 to 86400) overrides `Options.DrainTimeout`, so managed workers drain before their pod's grace period ends.
+
+## [0.1.0] - 2026-12-06
+
+First release.
+
+### Added
+
+- Worker runtime (`worker`): registration with protocol 1.0 and 1.1 negotiation, heartbeats with the stop list, long polling, results with retry, payloads by reference, session loss and re-registration.
+- Typed handlers (`worker.Register`) next to raw handlers.
+- Outcomes: `NonRetryable`, `Retry` and `RateLimited`, used only when the orchestrator advertises the matching feature.
+- Task metadata, deadlines and cancellation: `Task` fields, `TaskFromContext`, and handler contexts that end with a cause (`ErrTaskStopped`, `ErrSessionLost`, `ErrShutdown`, `context.DeadlineExceeded`).
+- Task pools: `Options.Capacity`, `CELLO_WORKER_CAPACITY` and per-task `Limit`.
+- Graceful drain and shutdown with `SignalContext` and `Options.DrainTimeout`.
+- Single-task lifecycle with `ExitCode` and `Main`.
+- Pipelines (`pipeline`): struct types that mirror the Pipeline CRD, validation with manifest field paths, YAML manifest generation and a generator command helper; manifests are checked against the pinned CRD with envtest.
+- Orchestrator client (`client`): trigger, get, wait for, cancel and list runs; list pipelines.
+- Credentials: `cello.TokenFile`, `cello.StaticToken`, `CELLO_TOKEN_FILE` and `CELLO_TOKEN`; typed `ErrUnauthorized` and `ErrForbidden`.
+- Observability: structured logs, `worker.Metrics`, interceptors and `OnFailure`; adapters `contrib/celloprom` (Prometheus) and `contrib/cellootel` (OpenTelemetry).
+- Test kit (`worker/workertest`): in-memory orchestrator and `workertest.Run`.
+- Conformance: a worker image that passes cello's protocol conformance suite, run in CI against the version in `cello.version`.
+
+[Unreleased]: https://github.com/cellodotdev/cello-sdk-go/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/cellodotdev/cello-sdk-go/releases/tag/v0.4.0

@@ -1,0 +1,67 @@
+version: "2"
+linters:
+  default: standard
+  enable:
+    - bodyclose
+    - depguard
+    - errorlint
+    - gocritic
+    - gosec
+    - misspell
+    - noctx
+    - nolintlint
+    - revive
+    - sloglint
+    - unconvert
+    - unparam
+    - usestdlibvars
+  settings:
+    sloglint:
+      key-naming-case: snake
+    depguard:
+      # depguard evaluates only the first rule (sorted by name) whose `files`
+      # match a file, so the file sets below are disjoint and every rule
+      # carries the full allowlist of its module.
+      rules:
+        celloprom:
+          list-mode: strict
+          files: ["**/contrib/celloprom/**"]
+          allow:
+            - $gostd
+            - github.com/cellodotdev/cello-sdk-go
+            - github.com/prometheus/client_golang
+        cellootel:
+          list-mode: strict
+          files: ["**/contrib/cellootel/**"]
+          allow:
+            - $gostd
+            - github.com/cellodotdev/cello-sdk-go
+            - go.opentelemetry.io/otel
+        core:
+          list-mode: strict
+          files: ["$all", "!**/contrib/**", "!**/test/crd/**"]
+          allow:
+            - $gostd
+            - github.com/cellodotdev/cello-sdk-go
+        crd-test:
+          list-mode: strict
+          files: ["**/test/crd/**"]
+          allow:
+            - $gostd
+            - github.com/cellodotdev/cello-sdk-go
+            - sigs.k8s.io/controller-runtime
+            - sigs.k8s.io/yaml
+            - k8s.io/apimachinery
+            - k8s.io/client-go
+  exclusions:
+    presets:
+      - std-error-handling
+      - common-false-positives
+formatters:
+  enable:
+    - gofmt
+    - goimports
+  settings:
+    goimports:
+      local-prefixes:
+        - github.com/cellodotdev/cello-sdk-go
