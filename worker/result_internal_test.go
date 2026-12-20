@@ -5,8 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 func TestNewResultBody(t *testing.T) {
@@ -69,5 +71,21 @@ func TestNewResultBody(t *testing.T) {
 func TestNonRetryableOfNilIsNil(t *testing.T) {
 	if err := NonRetryable(nil); err != nil {
 		t.Fatalf("NonRetryable(nil) = %v, want nil", err)
+	}
+}
+
+func TestMessageIsCutAtTheOrchestratorsLimit(t *testing.T) {
+	// "é" is two bytes; 4095 ASCII bytes put it across the limit at byte 4096.
+	long := errors.New(strings.Repeat("a", 4095) + "é" + strings.Repeat("b", 900))
+	got := messageOf(long)
+	if len(got) < maxMessageBytes-3 || len(got) > maxMessageBytes || !utf8.ValidString(got) {
+		t.Fatalf("message has %d bytes, valid UTF-8 %t; want 4093 to 4096 bytes and valid", len(got), utf8.ValidString(got))
+	}
+	if got := messageOf(errors.New("short")); got != "short" {
+		t.Fatalf("message = %q, want it unchanged", got)
+	}
+	body, _ := newResultBody(nil, long, outcomeSupport{})
+	if len(body.Error.Message) > maxMessageBytes {
+		t.Fatalf("result message has %d bytes, want at most %d", len(body.Error.Message), maxMessageBytes)
 	}
 }
