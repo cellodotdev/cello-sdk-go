@@ -561,3 +561,24 @@ func TestWaitRunWaitsForRetryAfter(t *testing.T) {
 		}
 	})
 }
+
+func TestNoCredentialsIgnoresTheEnvironment(t *testing.T) {
+	t.Setenv(cello.TokenEnv, "s3cr3t-token-value")
+	var rec recorder
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		rec.record(r)
+		respond(w, http.StatusOK, runJSON(client.RunRunning))
+	}))
+	t.Cleanup(srv.Close)
+	c, err := client.New(client.Options{BaseURL: srv.URL, Credentials: cello.NoCredentials{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.GetRun(t.Context(), runID); err != nil {
+		t.Fatal(err)
+	}
+	reqs := rec.requests()
+	if len(reqs) != 1 || reqs[0].header.Get("Authorization") != "" {
+		t.Fatalf("requests = %+v, want one without an Authorization header", reqs)
+	}
+}

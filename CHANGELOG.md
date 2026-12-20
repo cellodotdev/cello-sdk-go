@@ -6,6 +6,8 @@ All notable changes to this module are recorded here, following [Keep a Changelo
 
 ### Added
 
+- `worker.Options.RegisterBackoff` sets the delays between registration retries (1s doubling to 10s by default).
+- `cello.NoCredentials{}` sends no `Authorization` header whatever `CELLO_TOKEN_FILE` and `CELLO_TOKEN` say, for `worker.Options.Credentials` and `client.Options.Credentials`.
 - `Worker.OnShutdown` registers cleanup hooks that run in order after the worker stopped, whether `Run` returns nil or an error.
 - `worker.ErrTaskFailedFinal` and exit code 3 (`worker.ExitTaskFailedFinal`) for a single-task worker whose task failed with `NonRetryable`, so a Kubernetes Job can stop retrying it. The error still satisfies `ErrTaskFailed`.
 - `cello.Error.RetryAfter` reads the `Retry-After` header; `cello.ErrRateLimited` classifies 429 answers, which are never retried.
@@ -15,6 +17,8 @@ All notable changes to this module are recorded here, following [Keep a Changelo
 
 ### Changed
 
+- The default worker name is `HOSTNAME` (the pod name in Kubernetes) before `os.Hostname()`.
+- `CELLO_WORKER_CAPACITY` and `CELLO_WORKER_DRAIN_TIMEOUT_SECONDS` ignore surrounding white space.
 - Reported error messages are cut to 4096 bytes, the most the orchestrator keeps, without splitting a character.
 - Error messages the worker reports no longer repeat task data: an input that does not decode as the typed handler's `In` reports the task, the type and the offset of the JSON error; a panic reports `panic: value of type T`; an output that does not encode reports its type. The worker's log carries the full text (`input does not decode`, `handler panicked` with the stack).
 - The worker waits out the `Retry-After` of a 503 on registration, heartbeat, poll and result calls; a result or upload call that was told when to come back does not use up its retry attempts. `client.WaitRun` waits at least the `Retry-After` of an unavailable poll.

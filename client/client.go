@@ -28,6 +28,7 @@ type Options struct {
 	Timeout    time.Duration // per call; zero: 10s; negative: no limit beyond the context
 	// Credentials supplies the bearer token sent with every call. Nil: cello.CredentialsFromEnv,
 	// which reads CELLO_TOKEN_FILE or CELLO_TOKEN and sends nothing when neither is set.
+	// cello.NoCredentials{} sends nothing whatever the environment says.
 	Credentials cello.CredentialSource
 }
 
@@ -56,13 +57,11 @@ func New(o Options) (*Client, error) {
 	if o.Timeout == 0 {
 		o.Timeout = defaultTimeout
 	}
-	if o.Credentials == nil {
-		creds, err := cello.CredentialsFromEnv()
-		if err != nil {
-			return nil, fmt.Errorf("client: credentials: %w", err)
-		}
-		o.Credentials = creds
+	creds, err := httpapi.ResolveCredentials(o.Credentials)
+	if err != nil {
+		return nil, fmt.Errorf("client: credentials: %w", err)
 	}
+	o.Credentials = creds
 	return &Client{api: &httpapi.Client{BaseURL: base, HTTP: o.HTTPClient, Credentials: o.Credentials}, timeout: o.Timeout}, nil
 }
 

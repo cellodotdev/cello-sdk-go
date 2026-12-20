@@ -11,7 +11,6 @@ import (
 	"slices"
 	"sync"
 
-	cello "github.com/cellodotdev/cello-sdk-go"
 	"github.com/cellodotdev/cello-sdk-go/internal/httpapi"
 )
 
@@ -91,6 +90,11 @@ func New(o Options) (*Worker, error) {
 		return nil, err
 	}
 	o.DrainTimeout = drainTimeout
+	backoff, err := resolveBackoff(o.RegisterBackoff)
+	if err != nil {
+		return nil, err
+	}
+	o.RegisterBackoff = backoff
 	if o.Lifecycle == SingleTask && o.Capacity != 1 {
 		return nil, errors.New("worker: single-task lifecycle requires capacity 1")
 	}
@@ -118,13 +122,11 @@ func New(o Options) (*Worker, error) {
 	if o.Logger == nil {
 		o.Logger = slog.Default()
 	}
-	if o.Credentials == nil {
-		creds, err := cello.CredentialsFromEnv()
-		if err != nil {
-			return nil, fmt.Errorf("worker: credentials: %w", err)
-		}
-		o.Credentials = creds
+	creds, err := httpapi.ResolveCredentials(o.Credentials)
+	if err != nil {
+		return nil, fmt.Errorf("worker: credentials: %w", err)
 	}
+	o.Credentials = creds
 	return &Worker{
 		o:        o,
 		api:      &httpapi.Client{BaseURL: base, HTTP: o.HTTPClient, Credentials: o.Credentials},
@@ -133,7 +135,12 @@ func New(o Options) (*Worker, error) {
 	}, nil
 }
 
+// hostName is the worker's default name: the HOSTNAME variable, which Kubernetes sets to the pod
+// name, then the kernel's host name.
 func hostName() string {
+	if name := os.Getenv("HOSTNAME"); name != "" {
+		return name
+	}
 	if name, err := os.Hostname(); err == nil && name != "" {
 		return name
 	}

@@ -18,7 +18,6 @@ import (
 )
 
 const (
-	maxRegisterDelay      = 10 * time.Second
 	deregisterTimeout     = 5 * time.Second
 	cancelGrace           = 2 * time.Second // what cancelled handlers get to return before the worker deregisters
 	defaultMaxInlineBytes = 1 << 20
@@ -325,7 +324,8 @@ func (s *session) waitForHandlers(drainBy time.Time) {
 	}
 }
 
-// register retries on network errors and 5xx with backoff from 1s to 10s; anything else is fatal.
+// register retries on network errors and 5xx with Options.RegisterBackoff (1s to 10s by default);
+// anything else is fatal.
 func (p *pool) register(ctx context.Context) (registerResponse, error) {
 	w := p.w
 	req := map[string]any{
@@ -338,7 +338,8 @@ func (p *pool) register(ctx context.Context) (registerResponse, error) {
 	if s := w.o.Scope; s != nil {
 		req["scope"] = map[string]string{"namespace": s.Namespace, "pipeline": s.Pipeline}
 	}
-	delay := time.Second
+	backoff := w.o.RegisterBackoff
+	delay := backoff.Initial
 	for {
 		var resp registerResponse
 		err := w.api.JSON(ctx, http.MethodPost, "/v1/workers", w.o.RequestTimeout, req, &resp)
@@ -360,7 +361,7 @@ func (p *pool) register(ctx context.Context) (registerResponse, error) {
 		if !sleep(ctx, wait) {
 			return registerResponse{}, ctx.Err()
 		}
-		delay = min(delay*2, maxRegisterDelay)
+		delay = min(delay*2, backoff.Max)
 	}
 }
 

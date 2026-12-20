@@ -50,6 +50,19 @@ func ParseBaseURL(raw string) (string, error) {
 	return strings.TrimRight(raw, "/"), nil
 }
 
+// ResolveCredentials turns the Credentials option of a worker or client into the source the
+// transport uses: nil reads the environment, cello.NoCredentials sends nothing, anything else is
+// used as given. A nil result means no Authorization header.
+func ResolveCredentials(src cello.CredentialSource) (cello.CredentialSource, error) {
+	switch src.(type) {
+	case nil:
+		return cello.CredentialsFromEnv()
+	case cello.NoCredentials:
+		return nil, nil
+	}
+	return src, nil
+}
+
 // Do sends r and passes the body of a 2xx response to read, which may be nil. It returns the
 // response status. A non-2xx response is a *cello.Error carrying the protocol code and text; a
 // transport failure, or a failed read of a 2xx body, is a *cello.Error with Status 0. A failure of

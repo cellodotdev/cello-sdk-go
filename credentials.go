@@ -15,6 +15,14 @@ type CredentialSource interface {
 	Token(ctx context.Context) (string, error)
 }
 
+// NoCredentials is a source that sends no Authorization header whatever CELLO_TOKEN_FILE and
+// CELLO_TOKEN say. Pass it to Options.Credentials to talk to an orchestrator that needs none from
+// a process whose environment carries a token for something else.
+type NoCredentials struct{}
+
+// Token returns no token, which makes the transport send no Authorization header.
+func (NoCredentials) Token(context.Context) (string, error) { return "", nil }
+
 // redacted is what a StaticToken prints as, in logs, errors and fmt output.
 const redacted = "REDACTED"
 
