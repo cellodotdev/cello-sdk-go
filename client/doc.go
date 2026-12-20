@@ -3,7 +3,8 @@
 // docs/protocol/orchestrator-v1.openapi.yaml in the cello repository.
 //
 // Failed calls return a *cello.Error wrapped with the method name. Test them with errors.Is
-// against cello.ErrNotFound, cello.ErrConflict and cello.ErrUnavailable. ErrUnavailable means no
+// against cello.ErrNotFound, cello.ErrConflict, cello.ErrRateLimited and cello.ErrUnavailable. ErrUnavailable means no
 // response or a 5xx: the call may succeed later, so it is the class to retry or to record as an
-// enqueue failure. A 400 is not retryable because the request itself is wrong.
+// enqueue failure. ErrRateLimited (429) is never retried here: wait for cello.Error.RetryAfter,
+// the response's Retry-After, and call again. A 400 is not retryable because the request itself is wrong.
 package client

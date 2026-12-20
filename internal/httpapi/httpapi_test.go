@@ -98,3 +98,37 @@ func TestDoClassifiesFailures(t *testing.T) {
 		}
 	})
 }
+
+func TestDoReadsRetryAfter(t *testing.T) {
+	tests := []struct {
+		header string
+		want   time.Duration
+	}{
+		{"5", 5 * time.Second},
+		{" 5 ", 5 * time.Second},
+		{"0", 0},
+		{"-1", 0},
+		{"+5", 0},
+		{"abc", 0},
+		{"Wed, 21 Oct 2026 07:28:00 GMT", 0},
+		{"99999999999", 0},
+		{"", 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.header, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				if tt.header != "" {
+					w.Header().Set("Retry-After", tt.header)
+				}
+				w.WriteHeader(http.StatusServiceUnavailable)
+			}))
+			defer srv.Close()
+			c := &httpapi.Client{BaseURL: srv.URL, HTTP: srv.Client()}
+			_, err := c.Do(t.Context(), httpapi.Request{Method: http.MethodGet, Path: "/"}, nil)
+			var ce *cello.Error
+			if !errors.As(err, &ce) || ce.RetryAfter != tt.want {
+				t.Fatalf("error = %v, want RetryAfter %v", err, tt.want)
+			}
+		})
+	}
+}

@@ -13,6 +13,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	cello "github.com/cellodotdev/cello-sdk-go"
@@ -77,6 +78,28 @@ func newClient(t *testing.T, h http.Handler) *client.Client {
 	srv := httptest.NewServer(h)
 	t.Cleanup(srv.Close)
 	c, err := client.New(client.Options{BaseURL: srv.URL, HTTPClient: srv.Client()})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	return c
+}
+
+// memTransport serves requests from a handler without a socket, so a test can run in a
+// testing/synctest bubble, where httptest servers cannot.
+type memTransport struct{ h http.Handler }
+
+func (m memTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	rec := httptest.NewRecorder()
+	m.h.ServeHTTP(rec, req)
+	resp := rec.Result()
+	resp.Request = req
+	return resp, nil
+}
+
+// newMemClient is newClient over memTransport.
+func newMemClient(t *testing.T, h http.Handler) *client.Client {
+	t.Helper()
+	c, err := client.New(client.Options{BaseURL: "http://orchestrator.test", HTTPClient: &http.Client{Transport: memTransport{h}}})
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -493,4 +516,48 @@ func TestListPipelines(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestTriggerRunRateLimited(t *testing.T) {
+	var calls atomic.Int32
+	c := newClient(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		calls.Add(1)
+		w.Header().Set("Retry-After", "7")
+		respond(w, http.StatusTooManyRequests, errJSON("rate_limited", "rate limited"))
+	}))
+	_, _, err := c.TriggerRun(t.Context(), "cello-dev", "customer-email", client.TriggerOptions{})
+	if !errors.Is(err, cello.ErrRateLimited) || errors.Is(err, cello.ErrUnavailable) {
+		t.Fatalf("TriggerRun error = %v, want ErrRateLimited and not ErrUnavailable", err)
+	}
+	var ce *cello.Error
+	if !errors.As(err, &ce) || ce.RetryAfter != 7*time.Second {
+		t.Fatalf("RetryAfter = %v, want 7s", ce)
+	}
+	if n := calls.Load(); n != 1 {
+		t.Fatalf("requests = %d, want exactly one: a 429 is not retried", n)
+	}
+}
+
+func TestWaitRunWaitsForRetryAfter(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var calls atomic.Int32
+		var first, second time.Time
+		c := newMemClient(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			switch calls.Add(1) {
+			case 1:
+				first = time.Now()
+				w.Header().Set("Retry-After", "2")
+				respond(w, http.StatusServiceUnavailable, errJSON("unavailable", "unavailable"))
+			default:
+				second = time.Now()
+				respond(w, http.StatusOK, runJSON(client.RunSucceeded))
+			}
+		}))
+		if _, err := c.WaitRun(t.Context(), runID, client.WaitOptions{Interval: time.Millisecond}); err != nil {
+			t.Fatalf("WaitRun: %v", err)
+		}
+		if got := second.Sub(first); got < 2*time.Second {
+			t.Fatalf("second poll came %v after the 503, want at least the announced 2s", got)
+		}
+	})
 }

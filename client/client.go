@@ -98,7 +98,8 @@ func (c *Client) GetRun(ctx context.Context, runID string) (RunDetail, error) {
 }
 
 // WaitRun polls GetRun until the run leaves state running and returns it. A poll that finds the
-// orchestrator unavailable is retried at the next tick; any other error ends the wait. When ctx
+// orchestrator unavailable is retried at the next tick, or later when the orchestrator asked for it
+// with Retry-After; any other error ends the wait. When ctx
 // ends first, WaitRun returns the last run it read and the context's error.
 func (c *Client) WaitRun(ctx context.Context, runID string, o WaitOptions) (RunDetail, error) {
 	interval := o.Interval
@@ -107,6 +108,7 @@ func (c *Client) WaitRun(ctx context.Context, runID string, o WaitOptions) (RunD
 	}
 	var last RunDetail
 	for {
+		wait := interval
 		run, err := c.GetRun(ctx, runID)
 		switch {
 		case err == nil && run.State != RunRunning:
@@ -115,11 +117,16 @@ func (c *Client) WaitRun(ctx context.Context, runID string, o WaitOptions) (RunD
 			last = run
 		case !errors.Is(err, cello.ErrUnavailable):
 			return last, err
+		default:
+			var ce *cello.Error
+			if errors.As(err, &ce) {
+				wait = max(interval, ce.RetryAfter)
+			}
 		}
 		select {
 		case <-ctx.Done():
 			return last, fmt.Errorf("client: wait run: %w", ctx.Err())
-		case <-time.After(interval):
+		case <-time.After(wait):
 		}
 	}
 }

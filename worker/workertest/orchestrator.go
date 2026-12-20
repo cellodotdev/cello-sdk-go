@@ -69,6 +69,7 @@ type Registration struct {
 
 // Request is one request the orchestrator received, in arrival order.
 type Request struct {
+	At     time.Time // when it arrived; virtual time inside a synctest bubble
 	Method string
 	Path   string
 	Body   []byte
@@ -179,7 +180,7 @@ func (o *Orchestrator) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		r.Body = io.NopCloser(bytes.NewReader(body))
 	}
 	o.mu.Lock()
-	o.reqs = append(o.reqs, Request{Method: r.Method, Path: r.URL.Path, Body: body, Header: r.Header.Clone()})
+	o.reqs = append(o.reqs, Request{At: time.Now(), Method: r.Method, Path: r.URL.Path, Body: body, Header: r.Header.Clone()})
 	f := o.injectedFailure(r)
 	o.mu.Unlock()
 	if f != nil {

@@ -110,8 +110,10 @@ if done.State != client.RunSucceeded {
 
 `TriggerRun` returns `created` false when `IdempotencyKey` or `ConcurrencyKey` matched a run
 that already exists, so a retried trigger does not start a second run. Errors satisfy
-`cello.ErrNotFound`, `cello.ErrConflict` or `cello.ErrUnavailable`; `WaitRun` retries
-`ErrUnavailable` on its next poll.
+`cello.ErrNotFound`, `cello.ErrConflict`, `cello.ErrRateLimited` (429) or `cello.ErrUnavailable`;
+`cello.Error.RetryAfter` carries the response's `Retry-After`. `WaitRun` retries
+`ErrUnavailable` on its next poll, after the `Retry-After` when there is one. A 429 is never retried
+for you.
 
 ## Authentication
 
@@ -122,7 +124,7 @@ Workers and the client send `Authorization: Bearer <token>` with every request w
 | `cello.TokenFile(path)` | `CELLO_TOKEN_FILE`; read on every request, so a rotated projected ServiceAccount token is picked up |
 | `cello.StaticToken(token)` | `CELLO_TOKEN` (the file wins when both are set) |
 
-With neither variable set no `Authorization` header is sent. A token is never logged or put in an error message; `StaticToken` prints as `REDACTED`. A 401 or 403 satisfies `errors.Is(err, cello.ErrUnauthorized)` or `cello.ErrForbidden` and is never retried: a worker whose registration is refused returns the error from `Run`, and one whose heartbeat or poll is refused ends its session with it.
+With neither variable set no `Authorization` header is sent. A token is never logged or put in an error message; `StaticToken` prints as `REDACTED`. The worker waits out the `Retry-After` of a 503 on registration, heartbeat, poll and result. A 401 or 403 satisfies `errors.Is(err, cello.ErrUnauthorized)` or `cello.ErrForbidden` and is never retried: a worker whose registration is refused returns the error from `Run`, and one whose heartbeat or poll is refused ends its session with it.
 
 Cello's authentication model is described in its [ADR-0014](https://github.com/cellodotdev/cello/blob/main/docs/adr/0014-authentication-and-authorization.md). The header and the two environment variables live in one place (`internal/httpapi` and `cello.CredentialsFromEnv`), so they can change with a new SDK version.
 

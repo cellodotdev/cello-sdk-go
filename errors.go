@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"time"
 )
 
 // Error is a failed call to the orchestrator: either a non-2xx response or a
@@ -13,6 +14,9 @@ type Error struct {
 	Code    string // protocol code, e.g. "run_not_found"
 	Message string // human text from the orchestrator
 	Err     error  // transport error when Status is 0
+	// RetryAfter is the response's Retry-After header in whole seconds: how long the orchestrator
+	// asks callers to wait. Zero when the header is absent, zero, or not an integer number of seconds.
+	RetryAfter time.Duration
 }
 
 // Error implements error.
@@ -42,6 +46,8 @@ func (e *Error) Is(target error) bool {
 		return e.Status == http.StatusUnauthorized
 	case ErrForbidden:
 		return e.Status == http.StatusForbidden
+	case ErrRateLimited:
+		return e.Status == http.StatusTooManyRequests
 	case ErrUnavailable:
 		return e.Status == 0 || e.Status >= http.StatusInternalServerError
 	}
@@ -49,11 +55,13 @@ func (e *Error) Is(target error) bool {
 }
 
 // Classes of orchestrator errors, for errors.Is. ErrUnavailable marks the errors
-// worth retrying: the orchestrator could not be reached or failed.
+// worth retrying: the orchestrator could not be reached or failed. A rate limit (429) is not one
+// of them: the caller decides whether to wait for Error.RetryAfter and try again.
 var (
 	ErrNotFound    = errors.New("cello: not found")
 	ErrConflict    = errors.New("cello: conflict")
 	ErrUnavailable = errors.New("cello: orchestrator unavailable")
+	ErrRateLimited = errors.New("cello: rate limited")
 
 	// ErrUnauthorized (401) and ErrForbidden (403) mean the credentials were missing, invalid or
 	// not enough. They are never worth retrying with the same credentials.

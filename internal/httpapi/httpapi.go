@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -104,7 +105,7 @@ func (c *Client) do(ctx context.Context, r Request, read func(io.Reader) error) 
 	defer resp.Body.Close()
 
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
-		e := &cello.Error{Status: resp.StatusCode}
+		e := &cello.Error{Status: resp.StatusCode, RetryAfter: retryAfter(resp.Header)}
 		var payload struct {
 			Code  string `json:"code"`
 			Error string `json:"error"`
@@ -121,6 +122,16 @@ func (c *Client) do(ctx context.Context, r Request, read func(io.Reader) error) 
 		return resp.StatusCode, &cello.Error{Err: fmt.Errorf("%s %s: read response: %w", r.Method, r.Path, err)}
 	}
 	return resp.StatusCode, nil
+}
+
+// retryAfter reads Retry-After as a whole number of seconds. The orchestrator sends nothing
+// else; an empty, signed, HTTP-date or overflowing value counts as absent, and so does zero.
+func retryAfter(h http.Header) time.Duration {
+	n, err := strconv.ParseUint(strings.TrimSpace(h.Get("Retry-After")), 10, 32)
+	if err != nil {
+		return 0
+	}
+	return time.Duration(n) * time.Second
 }
 
 // validHeaderValue reports whether s can be a header field value: no control characters except tab.
