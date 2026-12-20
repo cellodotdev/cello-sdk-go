@@ -36,7 +36,7 @@ func examplePipeline() Pipeline {
 					Backoff:     &Backoff{Type: Exponential, Initial: 10 * time.Second, Max: 2 * time.Minute},
 				},
 				Timeout: 10 * time.Minute,
-				Worker:  &Worker{Replicas: Replicas{Min: 1, Max: 5}, Capacity: 4},
+				Worker:  &Worker{Replicas: &Replicas{Min: 1, Max: 5}, Capacity: 4},
 			},
 		},
 	}
@@ -71,7 +71,7 @@ func TestMarshalOmitsUnsetOptionalFields(t *testing.T) {
 
 func TestMarshalWorkerImagePullSecrets(t *testing.T) {
 	p := validBase()
-	p.Stages[0].Worker = &Worker{Replicas: Replicas{Min: 1, Max: 2}, ImagePullSecrets: []string{"ghcr", "registry.example.com"}}
+	p.Stages[0].Worker = &Worker{Replicas: &Replicas{Min: 1, Max: 2}, ImagePullSecrets: []string{"ghcr", "registry.example.com"}}
 	out, err := Marshal(p)
 	if err != nil {
 		t.Fatalf("Marshal: %v", err)
@@ -91,7 +91,7 @@ func TestMarshalWorkerImagePullSecrets(t *testing.T) {
 func TestMarshalWorkerEnv(t *testing.T) {
 	p := validBase()
 	p.Stages[0].Worker = &Worker{
-		Replicas: Replicas{Min: 1, Max: 2},
+		Replicas: &Replicas{Min: 1, Max: 2},
 		Env: []EnvVar{
 			{Name: "LOG_LEVEL", Value: "debug"},
 			{Name: "API_TOKEN", ValueFrom: &EnvVarSource{SecretKeyRef: &KeyRef{Name: "api", Key: "token", Optional: true}}},
@@ -231,5 +231,83 @@ func TestMainExitCodes(t *testing.T) {
 				t.Fatalf("Main(%q) = %d, want %d; stderr: %s", tc.args, got, tc.want, stderr.String())
 			}
 		})
+	}
+}
+
+func TestMarshalJobWorker(t *testing.T) {
+	p := validBase()
+	p.Stages[0].MaxParallel = 2
+	p.Stages[0].Worker = &Worker{Mode: Job, Capacity: 1, TerminationGracePeriodSeconds: new(int64(60))}
+	out, err := Marshal(p)
+	if err != nil {
+		t.Fatalf("Marshal: %v", err)
+	}
+	want := "      worker:\n" +
+		"        mode: \"Job\"\n" +
+		"        capacity: 1\n" +
+		"        terminationGracePeriodSeconds: 60\n"
+	if !strings.Contains(string(out), want) {
+		t.Fatalf("output does not contain the job worker block:\n%s", out)
+	}
+	if strings.Contains(string(out), "replicas:") {
+		t.Fatalf("a Job worker writes replicas:\n%s", out)
+	}
+}
+
+func TestMarshalWorkerPodSettings(t *testing.T) {
+	p := validBase()
+	p.Stages[0].Worker = &Worker{
+		Replicas:           &Replicas{Min: 1, Max: 2},
+		Resources:          &ResourceRequirements{Limits: map[string]string{"memory": "1Gi", "cpu": "500m"}, Requests: map[string]string{"cpu": "250m"}, Claims: []ResourceClaim{{Name: "gpu"}}},
+		ServiceAccountName: "worker",
+		NodeSelector:       map[string]string{"disk": "ssd"},
+		Tolerations:        []Toleration{{Key: "dedicated", Operator: "Equal", Value: "cello", Effect: "NoExecute", TolerationSeconds: new(int64(0))}},
+		PodLabels:          map[string]string{"team": "data"},
+		PodAnnotations:     map[string]string{"note": "x"},
+		PodSecurityContext: &PodSecurityContext{RunAsNonRoot: new(false), SupplementalGroups: []int64{1000, 2000}, FSGroup: new(int64(0)), Sysctls: []Sysctl{{Name: "net.core.somaxconn", Value: "1024"}}},
+		SecurityContext: &SecurityContext{
+			ReadOnlyRootFilesystem: new(true), AllowPrivilegeEscalation: new(false),
+			Capabilities:   &Capabilities{Drop: []string{"ALL"}},
+			SeccompProfile: &SeccompProfile{Type: "RuntimeDefault"},
+		},
+	}
+	out, err := Marshal(p)
+	if err != nil {
+		t.Fatalf("Marshal: %v", err)
+	}
+	for _, want := range []string{
+		"        resources:\n          claims:\n            - name: \"gpu\"\n          limits:\n            \"cpu\": \"500m\"\n            \"memory\": \"1Gi\"\n          requests:\n            \"cpu\": \"250m\"\n",
+		"        serviceAccountName: \"worker\"\n",
+		"        nodeSelector:\n          \"disk\": \"ssd\"\n",
+		"          - effect: \"NoExecute\"\n",
+		"            tolerationSeconds: 0\n",
+		"        podLabels:\n          \"team\": \"data\"\n",
+		"          runAsNonRoot: false\n",
+		"          fsGroup: 0\n",
+		"          supplementalGroups:\n            - 1000\n            - 2000\n",
+		"          allowPrivilegeEscalation: false\n",
+		"          readOnlyRootFilesystem: true\n",
+		"            drop:\n              - \"ALL\"\n",
+		"            type: \"RuntimeDefault\"\n",
+	} {
+		if !strings.Contains(string(out), want) {
+			t.Errorf("output lacks %q:\n%s", want, out)
+		}
+	}
+}
+
+func TestMainPrintsWarnings(t *testing.T) {
+	p := validBase()
+	p.Stages = append(p.Stages, Stage{Name: "spread", Image: "x", FanOut: PerAvailableWorker})
+	var stdout, stderr strings.Builder
+	if got := Main(nil, &stdout, &stderr, p); got != 0 {
+		t.Fatalf("Main = %d, want 0; stderr: %s", got, stderr.String())
+	}
+	want := "warning: pipeline: demo: spec.stages[1].fanOut: PerAvailableWorker is deprecated; use PerItem with maxParallel\n"
+	if stderr.String() != want {
+		t.Fatalf("stderr = %q, want %q", stderr.String(), want)
+	}
+	if !strings.Contains(stdout.String(), `kind: "Pipeline"`) {
+		t.Fatalf("stdout = %q, want the manifest", stdout.String())
 	}
 }

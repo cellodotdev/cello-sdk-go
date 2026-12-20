@@ -6,6 +6,8 @@ All notable changes to this module are recorded here, following [Keep a Changelo
 
 ### Added
 
+- `pipeline.Worker` covers the whole worker block of the Pipeline CRD: `Mode` (`pipeline.Deployment` or `pipeline.Job`), `Resources`, `ServiceAccountName`, `NodeSelector`, `Tolerations`, `TerminationGracePeriodSeconds`, `PodLabels`, `PodAnnotations`, `PodSecurityContext` and `SecurityContext`, with hand-written mirrors of the core/v1 types, plus `EnvVarSource.FileKeyRef`, `FieldRef.APIVersion` and `ResourceFieldRef.ContainerName`. `Validate` checks the mode rules (replicas, capacity and `maxParallel`), label and annotation keys, and the service account name.
+- `Pipeline.Warnings` lists deprecations (`PerAvailableWorker`); `pipeline.Main` prints them to stderr as `warning: ...` lines.
 - `worker.Options.RegisterBackoff` sets the delays between registration retries (1s doubling to 10s by default).
 - `cello.NoCredentials{}` sends no `Authorization` header whatever `CELLO_TOKEN_FILE` and `CELLO_TOKEN` say, for `worker.Options.Credentials` and `client.Options.Credentials`.
 - `Worker.OnShutdown` registers cleanup hooks that run in order after the worker stopped, whether `Run` returns nil or an error.
@@ -17,6 +19,7 @@ All notable changes to this module are recorded here, following [Keep a Changelo
 
 ### Changed
 
+- Breaking: `pipeline.Worker.Replicas` is a `*pipeline.Replicas`, as a Job worker must not set it. Write `Replicas: &pipeline.Replicas{Min: 1, Max: 5}`.
 - The default worker name is `HOSTNAME` (the pod name in Kubernetes) before `os.Hostname()`.
 - `CELLO_WORKER_CAPACITY` and `CELLO_WORKER_DRAIN_TIMEOUT_SECONDS` ignore surrounding white space.
 - Reported error messages are cut to 4096 bytes, the most the orchestrator keeps, without splitting a character.

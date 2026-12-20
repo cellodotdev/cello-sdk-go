@@ -97,31 +97,31 @@ func TestValidate(t *testing.T) {
 			p.Stages[0].Timeout = 999 * time.Millisecond
 		}, want: "spec.stages[0].timeout: must be at least 1s"},
 		{name: "worker min above max", edit: func(p *Pipeline) {
-			p.Stages = append(p.Stages, Stage{Name: "enrich", Image: "x", Worker: &Worker{Replicas: Replicas{Min: 3, Max: 1}}})
+			p.Stages = append(p.Stages, Stage{Name: "enrich", Image: "x", Worker: &Worker{Replicas: &Replicas{Min: 3, Max: 1}}})
 		}, want: "spec.stages[1].worker.replicas: min 3 is greater than max 1"},
 		{name: "worker max zero", edit: func(p *Pipeline) {
-			p.Stages[0].Worker = &Worker{Replicas: Replicas{Min: 0, Max: 0}}
+			p.Stages[0].Worker = &Worker{Replicas: &Replicas{Min: 0, Max: 0}}
 		}, want: "worker.replicas.max: must be 1 or more"},
 		{name: "worker min negative", edit: func(p *Pipeline) {
-			p.Stages[0].Worker = &Worker{Replicas: Replicas{Min: -1, Max: 1}}
+			p.Stages[0].Worker = &Worker{Replicas: &Replicas{Min: -1, Max: 1}}
 		}, want: "worker.replicas.min: must be 0 or more"},
 		{name: "worker capacity above maximum", edit: func(p *Pipeline) {
-			p.Stages[0].Worker = &Worker{Replicas: Replicas{Min: 1, Max: 2}, Capacity: 1025}
+			p.Stages[0].Worker = &Worker{Replicas: &Replicas{Min: 1, Max: 2}, Capacity: 1025}
 		}, want: "worker.capacity: must be 1 to 1024"},
 		{name: "worker capacity omitted is valid", edit: func(p *Pipeline) {
-			p.Stages[0].Worker = &Worker{Replicas: Replicas{Min: 1, Max: 2}}
+			p.Stages[0].Worker = &Worker{Replicas: &Replicas{Min: 1, Max: 2}}
 		}},
 		{name: "worker pull secret not a subdomain", edit: func(p *Pipeline) {
-			p.Stages[0].Worker = &Worker{Replicas: Replicas{Max: 1}, ImagePullSecrets: []string{"ghcr", "Bad_Name"}}
+			p.Stages[0].Worker = &Worker{Replicas: &Replicas{Max: 1}, ImagePullSecrets: []string{"ghcr", "Bad_Name"}}
 		}, want: "spec.stages[0].worker.imagePullSecrets[1].name"},
 		{name: "worker pull secret empty", edit: func(p *Pipeline) {
-			p.Stages[0].Worker = &Worker{Replicas: Replicas{Max: 1}, ImagePullSecrets: []string{""}}
+			p.Stages[0].Worker = &Worker{Replicas: &Replicas{Max: 1}, ImagePullSecrets: []string{""}}
 		}, want: "worker.imagePullSecrets[0].name"},
 		{name: "worker pull secrets valid", edit: func(p *Pipeline) {
-			p.Stages[0].Worker = &Worker{Replicas: Replicas{Max: 1}, ImagePullSecrets: []string{"ghcr", "registry.example.com"}}
+			p.Stages[0].Worker = &Worker{Replicas: &Replicas{Max: 1}, ImagePullSecrets: []string{"ghcr", "registry.example.com"}}
 		}},
 		{name: "worker env valid", edit: func(p *Pipeline) {
-			p.Stages[0].Worker = &Worker{Replicas: Replicas{Max: 1}, Env: []EnvVar{
+			p.Stages[0].Worker = &Worker{Replicas: &Replicas{Max: 1}, Env: []EnvVar{
 				{Name: "LOG_LEVEL", Value: "debug"},
 				{Name: "API_TOKEN", ValueFrom: &EnvVarSource{SecretKeyRef: &KeyRef{Name: "api", Key: "token", Optional: true}}},
 				{Name: "APP_CONFIG", ValueFrom: &EnvVarSource{ConfigMapKeyRef: &KeyRef{Name: "settings", Key: "app.yaml"}}},
@@ -134,65 +134,118 @@ func TestValidate(t *testing.T) {
 			}}
 		}},
 		{name: "worker env name required", edit: func(p *Pipeline) {
-			p.Stages[0].Worker = &Worker{Replicas: Replicas{Max: 1}, Env: []EnvVar{{Value: "x"}}}
+			p.Stages[0].Worker = &Worker{Replicas: &Replicas{Max: 1}, Env: []EnvVar{{Value: "x"}}}
 		}, want: "worker.env[0].name: is required"},
 		{name: "worker env name with equals", edit: func(p *Pipeline) {
-			p.Stages[0].Worker = &Worker{Replicas: Replicas{Max: 1}, Env: []EnvVar{{Name: "A=B"}}}
+			p.Stages[0].Worker = &Worker{Replicas: &Replicas{Max: 1}, Env: []EnvVar{{Name: "A=B"}}}
 		}, want: `worker.env[0].name: "A=B" must be printable ASCII without '='`},
 		{name: "worker env name non-ascii", edit: func(p *Pipeline) {
-			p.Stages[0].Worker = &Worker{Replicas: Replicas{Max: 1}, Env: []EnvVar{{Name: "CAFÉ"}}}
+			p.Stages[0].Worker = &Worker{Replicas: &Replicas{Max: 1}, Env: []EnvVar{{Name: "CAFÉ"}}}
 		}, want: "worker.env[0].name"},
 		{name: "worker env name reserved", edit: func(p *Pipeline) {
-			p.Stages[0].Worker = &Worker{Replicas: Replicas{Max: 1}, Env: []EnvVar{{Name: "CELLO_TOKEN", Value: "x"}}}
+			p.Stages[0].Worker = &Worker{Replicas: &Replicas{Max: 1}, Env: []EnvVar{{Name: "CELLO_TOKEN", Value: "x"}}}
 		}, want: `worker.env[0].name: "CELLO_TOKEN" starts with CELLO_`},
 		{name: "worker env value and valueFrom", edit: func(p *Pipeline) {
-			p.Stages[0].Worker = &Worker{Replicas: Replicas{Max: 1}, Env: []EnvVar{{Name: "A", Value: "s3cr3t", ValueFrom: &EnvVarSource{SecretKeyRef: &KeyRef{Name: "a", Key: "b"}}}}}
+			p.Stages[0].Worker = &Worker{Replicas: &Replicas{Max: 1}, Env: []EnvVar{{Name: "A", Value: "s3cr3t", ValueFrom: &EnvVarSource{SecretKeyRef: &KeyRef{Name: "a", Key: "b"}}}}}
 		}, want: "worker.env[0].valueFrom: is not allowed when value is set"},
 		{name: "worker env valueFrom empty", edit: func(p *Pipeline) {
-			p.Stages[0].Worker = &Worker{Replicas: Replicas{Max: 1}, Env: []EnvVar{{Name: "A", ValueFrom: &EnvVarSource{}}}}
+			p.Stages[0].Worker = &Worker{Replicas: &Replicas{Max: 1}, Env: []EnvVar{{Name: "A", ValueFrom: &EnvVarSource{}}}}
 		}, want: "sets none of"},
 		{name: "worker env valueFrom two sources", edit: func(p *Pipeline) {
-			p.Stages[0].Worker = &Worker{Replicas: Replicas{Max: 1}, Env: []EnvVar{{Name: "A", ValueFrom: &EnvVarSource{
+			p.Stages[0].Worker = &Worker{Replicas: &Replicas{Max: 1}, Env: []EnvVar{{Name: "A", ValueFrom: &EnvVarSource{
 				SecretKeyRef: &KeyRef{Name: "a", Key: "b"},
 				FieldRef:     &FieldRef{FieldPath: "metadata.name"},
 			}}}}
 		}, want: "sets more than one of"},
 		{name: "worker env secret name invalid", edit: func(p *Pipeline) {
-			p.Stages[0].Worker = &Worker{Replicas: Replicas{Max: 1}, Env: []EnvVar{{Name: "A", ValueFrom: &EnvVarSource{SecretKeyRef: &KeyRef{Name: "Bad_Name", Key: "k"}}}}}
+			p.Stages[0].Worker = &Worker{Replicas: &Replicas{Max: 1}, Env: []EnvVar{{Name: "A", ValueFrom: &EnvVarSource{SecretKeyRef: &KeyRef{Name: "Bad_Name", Key: "k"}}}}}
 		}, want: "worker.env[0].valueFrom.secretKeyRef.name"},
 		{name: "worker env configmap key required", edit: func(p *Pipeline) {
-			p.Stages[0].Worker = &Worker{Replicas: Replicas{Max: 1}, Env: []EnvVar{{Name: "A", ValueFrom: &EnvVarSource{ConfigMapKeyRef: &KeyRef{Name: "a"}}}}}
+			p.Stages[0].Worker = &Worker{Replicas: &Replicas{Max: 1}, Env: []EnvVar{{Name: "A", ValueFrom: &EnvVarSource{ConfigMapKeyRef: &KeyRef{Name: "a"}}}}}
 		}, want: "configMapKeyRef.key: is required"},
 		{name: "worker env key starts with dots", edit: func(p *Pipeline) {
-			p.Stages[0].Worker = &Worker{Replicas: Replicas{Max: 1}, Env: []EnvVar{{Name: "A", ValueFrom: &EnvVarSource{SecretKeyRef: &KeyRef{Name: "a", Key: "..x"}}}}}
+			p.Stages[0].Worker = &Worker{Replicas: &Replicas{Max: 1}, Env: []EnvVar{{Name: "A", ValueFrom: &EnvVarSource{SecretKeyRef: &KeyRef{Name: "a", Key: "..x"}}}}}
 		}, want: "secretKeyRef.key"},
 		{name: "worker env field path unknown", edit: func(p *Pipeline) {
-			p.Stages[0].Worker = &Worker{Replicas: Replicas{Max: 1}, Env: []EnvVar{{Name: "A", ValueFrom: &EnvVarSource{FieldRef: &FieldRef{FieldPath: "spec.hostname"}}}}}
+			p.Stages[0].Worker = &Worker{Replicas: &Replicas{Max: 1}, Env: []EnvVar{{Name: "A", ValueFrom: &EnvVarSource{FieldRef: &FieldRef{FieldPath: "spec.hostname"}}}}}
 		}, want: "fieldRef.fieldPath"},
 		{name: "worker env field path bad label key", edit: func(p *Pipeline) {
-			p.Stages[0].Worker = &Worker{Replicas: Replicas{Max: 1}, Env: []EnvVar{{Name: "A", ValueFrom: &EnvVarSource{FieldRef: &FieldRef{FieldPath: "metadata.labels['a b']"}}}}}
+			p.Stages[0].Worker = &Worker{Replicas: &Replicas{Max: 1}, Env: []EnvVar{{Name: "A", ValueFrom: &EnvVarSource{FieldRef: &FieldRef{FieldPath: "metadata.labels['a b']"}}}}}
 		}, want: "fieldRef.fieldPath"},
 		{name: "worker env resource unknown", edit: func(p *Pipeline) {
-			p.Stages[0].Worker = &Worker{Replicas: Replicas{Max: 1}, Env: []EnvVar{{Name: "A", ValueFrom: &EnvVarSource{ResourceFieldRef: &ResourceFieldRef{Resource: "limits.gpu"}}}}}
+			p.Stages[0].Worker = &Worker{Replicas: &Replicas{Max: 1}, Env: []EnvVar{{Name: "A", ValueFrom: &EnvVarSource{ResourceFieldRef: &ResourceFieldRef{Resource: "limits.gpu"}}}}}
 		}, want: "resourceFieldRef.resource"},
 		{name: "worker env hugepages resource", edit: func(p *Pipeline) {
-			p.Stages[0].Worker = &Worker{Replicas: Replicas{Max: 1}, Env: []EnvVar{{Name: "A", ValueFrom: &EnvVarSource{ResourceFieldRef: &ResourceFieldRef{Resource: "limits.hugepages-2Mi", Divisor: "1Mi"}}}}}
+			p.Stages[0].Worker = &Worker{Replicas: &Replicas{Max: 1}, Env: []EnvVar{{Name: "A", ValueFrom: &EnvVarSource{ResourceFieldRef: &ResourceFieldRef{Resource: "limits.hugepages-2Mi", Divisor: "1Mi"}}}}}
 		}},
 		{name: "worker env cpu divisor", edit: func(p *Pipeline) {
-			p.Stages[0].Worker = &Worker{Replicas: Replicas{Max: 1}, Env: []EnvVar{{Name: "A", ValueFrom: &EnvVarSource{ResourceFieldRef: &ResourceFieldRef{Resource: "requests.cpu", Divisor: "1Mi"}}}}}
+			p.Stages[0].Worker = &Worker{Replicas: &Replicas{Max: 1}, Env: []EnvVar{{Name: "A", ValueFrom: &EnvVarSource{ResourceFieldRef: &ResourceFieldRef{Resource: "requests.cpu", Divisor: "1Mi"}}}}}
 		}, want: `resourceFieldRef.divisor: "1Mi" is not supported with requests.cpu`},
 		{name: "worker envFrom neither source", edit: func(p *Pipeline) {
-			p.Stages[0].Worker = &Worker{Replicas: Replicas{Max: 1}, EnvFrom: []EnvFromSource{{Prefix: "A_"}}}
+			p.Stages[0].Worker = &Worker{Replicas: &Replicas{Max: 1}, EnvFrom: []EnvFromSource{{Prefix: "A_"}}}
 		}, want: "worker.envFrom[0]: sets neither secretRef nor configMapRef"},
 		{name: "worker envFrom both sources", edit: func(p *Pipeline) {
-			p.Stages[0].Worker = &Worker{Replicas: Replicas{Max: 1}, EnvFrom: []EnvFromSource{{SecretRef: &SourceRef{Name: "a"}, ConfigMapRef: &SourceRef{Name: "a"}}}}
+			p.Stages[0].Worker = &Worker{Replicas: &Replicas{Max: 1}, EnvFrom: []EnvFromSource{{SecretRef: &SourceRef{Name: "a"}, ConfigMapRef: &SourceRef{Name: "a"}}}}
 		}, want: "sets both secretRef and configMapRef"},
 		{name: "worker envFrom prefix reserved", edit: func(p *Pipeline) {
-			p.Stages[0].Worker = &Worker{Replicas: Replicas{Max: 1}, EnvFrom: []EnvFromSource{{Prefix: "CELLO_", SecretRef: &SourceRef{Name: "a"}}}}
+			p.Stages[0].Worker = &Worker{Replicas: &Replicas{Max: 1}, EnvFrom: []EnvFromSource{{Prefix: "CELLO_", SecretRef: &SourceRef{Name: "a"}}}}
 		}, want: "worker.envFrom[0].prefix"},
 		{name: "worker envFrom name empty", edit: func(p *Pipeline) {
-			p.Stages[0].Worker = &Worker{Replicas: Replicas{Max: 1}, EnvFrom: []EnvFromSource{{ConfigMapRef: &SourceRef{}}}}
+			p.Stages[0].Worker = &Worker{Replicas: &Replicas{Max: 1}, EnvFrom: []EnvFromSource{{ConfigMapRef: &SourceRef{}}}}
 		}, want: "worker.envFrom[0].configMapRef.name"},
+		{name: "job worker valid", edit: func(p *Pipeline) {
+			p.Stages[0].MaxParallel = 2
+			p.Stages[0].Worker = &Worker{Mode: Job, Capacity: 1}
+		}},
+		{name: "job worker with replicas", edit: func(p *Pipeline) {
+			p.Stages[0].MaxParallel = 2
+			p.Stages[0].Worker = &Worker{Mode: Job, Replicas: &Replicas{Max: 1}}
+		}, want: "spec.stages[0].worker.replicas: is not allowed with mode Job"},
+		{name: "job worker capacity 2", edit: func(p *Pipeline) {
+			p.Stages[0].MaxParallel = 2
+			p.Stages[0].Worker = &Worker{Mode: Job, Capacity: 2}
+		}, want: "spec.stages[0].worker.capacity: must be 1 with mode Job"},
+		{name: "job worker without maxParallel", edit: func(p *Pipeline) {
+			p.Stages[0].Worker = &Worker{Mode: Job}
+		}, want: "spec.stages[0].maxParallel: is required with worker mode Job"},
+		{name: "deployment worker without replicas", edit: func(p *Pipeline) {
+			p.Stages[0].Worker = &Worker{Mode: Deployment}
+		}, want: "spec.stages[0].worker.replicas: is required with mode Deployment"},
+		{name: "default mode without replicas", edit: func(p *Pipeline) {
+			p.Stages[0].Worker = &Worker{Capacity: 2}
+		}, want: "spec.stages[0].worker.replicas: is required with mode Deployment"},
+		{name: "unknown worker mode", edit: func(p *Pipeline) {
+			p.Stages[0].Worker = &Worker{Mode: "Bogus", Replicas: &Replicas{Max: 1}}
+		}, want: `spec.stages[0].worker.mode: "Bogus" is not Deployment or Job`},
+		{name: "negative grace period", edit: func(p *Pipeline) {
+			p.Stages[0].Worker = &Worker{Replicas: &Replicas{Max: 1}, TerminationGracePeriodSeconds: new(int64(-1))}
+		}, want: "spec.stages[0].worker.terminationGracePeriodSeconds: must be 0 or more, is -1"},
+		{name: "zero grace period is valid", edit: func(p *Pipeline) {
+			p.Stages[0].Worker = &Worker{Replicas: &Replicas{Max: 1}, TerminationGracePeriodSeconds: new(int64(0))}
+		}},
+		{name: "file key ref without fields", edit: func(p *Pipeline) {
+			p.Stages[0].Worker = &Worker{Replicas: &Replicas{Max: 1}, Env: []EnvVar{{Name: "A", ValueFrom: &EnvVarSource{FileKeyRef: &FileKeyRef{}}}}}
+		}, want: "worker.env[0].valueFrom.fileKeyRef.volumeName: is required"},
+		{name: "file key ref complete", edit: func(p *Pipeline) {
+			p.Stages[0].Worker = &Worker{Replicas: &Replicas{Max: 1}, Env: []EnvVar{{Name: "A", ValueFrom: &EnvVarSource{FileKeyRef: &FileKeyRef{Key: "k", Path: "env", VolumeName: "v"}}}}}
+		}},
+		{name: "two env sources including file key ref", edit: func(p *Pipeline) {
+			p.Stages[0].Worker = &Worker{Replicas: &Replicas{Max: 1}, Env: []EnvVar{{Name: "A", ValueFrom: &EnvVarSource{
+				FieldRef: &FieldRef{FieldPath: "metadata.name"}, FileKeyRef: &FileKeyRef{Key: "k", Path: "p", VolumeName: "v"},
+			}}}}
+		}, want: "sets more than one of secretKeyRef, configMapKeyRef, fieldRef, resourceFieldRef and fileKeyRef"},
+		{name: "pod label key not a qualified name", edit: func(p *Pipeline) {
+			p.Stages[0].Worker = &Worker{Replicas: &Replicas{Max: 1}, PodLabels: map[string]string{"a b": "v"}}
+		}, want: "spec.stages[0].worker.podLabels[a b]: the key is not a Kubernetes qualified name"},
+		{name: "pod label value invalid", edit: func(p *Pipeline) {
+			p.Stages[0].Worker = &Worker{Replicas: &Replicas{Max: 1}, PodLabels: map[string]string{"k": "x\ny"}}
+		}, want: "spec.stages[0].worker.podLabels[k]"},
+		{name: "pod annotation key not a qualified name", edit: func(p *Pipeline) {
+			p.Stages[0].Worker = &Worker{Replicas: &Replicas{Max: 1}, PodAnnotations: map[string]string{"a b": "any text"}}
+		}, want: "spec.stages[0].worker.podAnnotations[a b]: the key is not a Kubernetes qualified name"},
+		{name: "service account name not a subdomain", edit: func(p *Pipeline) {
+			p.Stages[0].Worker = &Worker{Replicas: &Replicas{Max: 1}, ServiceAccountName: "Bad_Name"}
+		}, want: `spec.stages[0].worker.serviceAccountName: "Bad_Name" is not a DNS-1123 subdomain of at most 253 characters`},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -227,7 +280,7 @@ func TestValidateReportsEveryViolation(t *testing.T) {
 
 func TestValidateEnvValueNotInError(t *testing.T) {
 	p := validBase()
-	p.Stages[0].Worker = &Worker{Replicas: Replicas{Max: 1}, Env: []EnvVar{{Name: "A", Value: "s3cr3t", ValueFrom: &EnvVarSource{SecretKeyRef: &KeyRef{Name: "a", Key: "b"}}}}}
+	p.Stages[0].Worker = &Worker{Replicas: &Replicas{Max: 1}, Env: []EnvVar{{Name: "A", Value: "s3cr3t", ValueFrom: &EnvVarSource{SecretKeyRef: &KeyRef{Name: "a", Key: "b"}}}}}
 	err := p.Validate()
 	if err == nil {
 		t.Fatal("Validate() = nil, want a violation")
@@ -272,5 +325,21 @@ func TestLabelAndAnnotationRules(t *testing.T) {
 				t.Fatalf("Validate = %v, want an error naming %s", err, tt.wantPath)
 			}
 		})
+	}
+}
+
+func TestWarnings(t *testing.T) {
+	p := validBase()
+	p.Stages = append(p.Stages, Stage{Name: "spread", Image: "x", FanOut: PerAvailableWorker}, Stage{Name: "each", Image: "x", FanOut: PerItem})
+	if err := p.Validate(); err != nil {
+		t.Fatalf("Validate: %v", err)
+	}
+	want := []string{"pipeline: demo: spec.stages[1].fanOut: PerAvailableWorker is deprecated; use PerItem with maxParallel"}
+	got := p.Warnings()
+	if len(got) != 1 || got[0] != want[0] {
+		t.Fatalf("Warnings = %q, want %q", got, want)
+	}
+	if got := validBase().Warnings(); len(got) != 0 {
+		t.Fatalf("Warnings of a clean pipeline = %q, want none", got)
 	}
 }

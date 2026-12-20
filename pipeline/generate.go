@@ -79,7 +79,8 @@ func WriteDir(dir string, ps ...Pipeline) error {
 // Main is the command line of a pipeline generator. It prints the manifests of ps to
 // stdout, or with -o <dir> writes them with WriteDir. It returns 0 on success, 1
 // when validation or writing fails, and 2 for bad arguments; it never exits the
-// process itself.
+// process itself. Deprecations (Pipeline.Warnings) are printed to stderr as "warning: ..." lines and do
+// not change the status.
 func Main(args []string, stdout, stderr io.Writer, ps ...Pipeline) int {
 	fs := flag.NewFlagSet("pipelines", flag.ContinueOnError)
 	fs.SetOutput(stderr)
@@ -93,6 +94,11 @@ func Main(args []string, stdout, stderr io.Writer, ps ...Pipeline) int {
 	if fs.NArg() > 0 {
 		fmt.Fprintf(stderr, "pipelines: unexpected argument %q\n", fs.Arg(0))
 		return 2
+	}
+	for _, p := range ps {
+		for _, w := range p.Warnings() {
+			fmt.Fprintf(stderr, "warning: %s\n", w)
+		}
 	}
 	var err error
 	if *dir == "" {
@@ -268,21 +274,17 @@ func (r RateLimit) manifest() mapping {
 
 func (w Worker) manifest() mapping {
 	var m mapping
-	var replicas mapping
-	replicas.put("min", w.Replicas.Min)
-	replicas.put("max", w.Replicas.Max)
-	m.put("replicas", replicas)
+	if w.Mode != "" {
+		m.put("mode", string(w.Mode))
+	}
+	if w.Replicas != nil {
+		var replicas mapping
+		replicas.put("min", w.Replicas.Min)
+		replicas.put("max", w.Replicas.Max)
+		m.put("replicas", replicas)
+	}
 	if w.Capacity != 0 {
 		m.put("capacity", w.Capacity)
-	}
-	if len(w.ImagePullSecrets) > 0 {
-		secrets := make(sequence, 0, len(w.ImagePullSecrets))
-		for _, name := range w.ImagePullSecrets {
-			var ref mapping
-			ref.put("name", name)
-			secrets = append(secrets, ref)
-		}
-		m.put("imagePullSecrets", secrets)
 	}
 	if len(w.Env) > 0 {
 		env := make(sequence, 0, len(w.Env))
@@ -298,6 +300,170 @@ func (w Worker) manifest() mapping {
 		}
 		m.put("envFrom", envFrom)
 	}
+	if w.Resources != nil {
+		m.put("resources", w.Resources.manifest())
+	}
+	if w.ServiceAccountName != "" {
+		m.put("serviceAccountName", w.ServiceAccountName)
+	}
+	if len(w.ImagePullSecrets) > 0 {
+		secrets := make(sequence, 0, len(w.ImagePullSecrets))
+		for _, name := range w.ImagePullSecrets {
+			var ref mapping
+			ref.put("name", name)
+			secrets = append(secrets, ref)
+		}
+		m.put("imagePullSecrets", secrets)
+	}
+	m.put("nodeSelector", stringMap(w.NodeSelector))
+	if len(w.Tolerations) > 0 {
+		tolerations := make(sequence, 0, len(w.Tolerations))
+		for _, t := range w.Tolerations {
+			tolerations = append(tolerations, t.manifest())
+		}
+		m.put("tolerations", tolerations)
+	}
+	if w.TerminationGracePeriodSeconds != nil {
+		m.put("terminationGracePeriodSeconds", *w.TerminationGracePeriodSeconds)
+	}
+	m.put("podLabels", stringMap(w.PodLabels))
+	m.put("podAnnotations", stringMap(w.PodAnnotations))
+	if w.PodSecurityContext != nil {
+		m.put("podSecurityContext", w.PodSecurityContext.manifest())
+	}
+	if w.SecurityContext != nil {
+		m.put("securityContext", w.SecurityContext.manifest())
+	}
+	return m
+}
+
+func (r ResourceRequirements) manifest() mapping {
+	var m mapping
+	if len(r.Claims) > 0 {
+		claims := make(sequence, 0, len(r.Claims))
+		for _, c := range r.Claims {
+			var cm mapping
+			cm.put("name", c.Name)
+			cm.putString("request", c.Request)
+			claims = append(claims, cm)
+		}
+		m.put("claims", claims)
+	}
+	m.put("limits", stringMap(r.Limits))
+	m.put("requests", stringMap(r.Requests))
+	return m
+}
+
+func (t Toleration) manifest() mapping {
+	var m mapping
+	m.putString("effect", t.Effect)
+	m.putString("key", t.Key)
+	m.putString("operator", t.Operator)
+	m.putInt64("tolerationSeconds", t.TolerationSeconds)
+	m.putString("value", t.Value)
+	return m
+}
+
+func (c PodSecurityContext) manifest() mapping {
+	var m mapping
+	if c.AppArmorProfile != nil {
+		m.put("appArmorProfile", c.AppArmorProfile.manifest())
+	}
+	m.putInt64("fsGroup", c.FSGroup)
+	m.putString("fsGroupChangePolicy", c.FSGroupChangePolicy)
+	m.putInt64("runAsGroup", c.RunAsGroup)
+	m.putBool("runAsNonRoot", c.RunAsNonRoot)
+	m.putInt64("runAsUser", c.RunAsUser)
+	m.putString("seLinuxChangePolicy", c.SELinuxChangePolicy)
+	if c.SELinuxOptions != nil {
+		m.put("seLinuxOptions", c.SELinuxOptions.manifest())
+	}
+	if c.SeccompProfile != nil {
+		m.put("seccompProfile", c.SeccompProfile.manifest())
+	}
+	if len(c.SupplementalGroups) > 0 {
+		groups := make(sequence, 0, len(c.SupplementalGroups))
+		for _, g := range c.SupplementalGroups {
+			groups = append(groups, g)
+		}
+		m.put("supplementalGroups", groups)
+	}
+	m.putString("supplementalGroupsPolicy", c.SupplementalGroupsPolicy)
+	if len(c.Sysctls) > 0 {
+		sysctls := make(sequence, 0, len(c.Sysctls))
+		for _, s := range c.Sysctls {
+			var sm mapping
+			sm.put("name", s.Name)
+			sm.put("value", s.Value)
+			sysctls = append(sysctls, sm)
+		}
+		m.put("sysctls", sysctls)
+	}
+	if c.WindowsOptions != nil {
+		m.put("windowsOptions", c.WindowsOptions.manifest())
+	}
+	return m
+}
+
+func (c SecurityContext) manifest() mapping {
+	var m mapping
+	m.putBool("allowPrivilegeEscalation", c.AllowPrivilegeEscalation)
+	if c.AppArmorProfile != nil {
+		m.put("appArmorProfile", c.AppArmorProfile.manifest())
+	}
+	if c.Capabilities != nil {
+		var cm mapping
+		cm.putStrings("add", c.Capabilities.Add)
+		cm.putStrings("drop", c.Capabilities.Drop)
+		m.put("capabilities", cm)
+	}
+	m.putBool("privileged", c.Privileged)
+	m.putString("procMount", c.ProcMount)
+	m.putBool("readOnlyRootFilesystem", c.ReadOnlyRootFilesystem)
+	m.putInt64("runAsGroup", c.RunAsGroup)
+	m.putBool("runAsNonRoot", c.RunAsNonRoot)
+	m.putInt64("runAsUser", c.RunAsUser)
+	if c.SELinuxOptions != nil {
+		m.put("seLinuxOptions", c.SELinuxOptions.manifest())
+	}
+	if c.SeccompProfile != nil {
+		m.put("seccompProfile", c.SeccompProfile.manifest())
+	}
+	if c.WindowsOptions != nil {
+		m.put("windowsOptions", c.WindowsOptions.manifest())
+	}
+	return m
+}
+
+func (p AppArmorProfile) manifest() mapping {
+	var m mapping
+	m.put("type", p.Type)
+	m.putString("localhostProfile", p.LocalhostProfile)
+	return m
+}
+
+func (p SeccompProfile) manifest() mapping {
+	var m mapping
+	m.put("type", p.Type)
+	m.putString("localhostProfile", p.LocalhostProfile)
+	return m
+}
+
+func (o SELinuxOptions) manifest() mapping {
+	var m mapping
+	m.putString("level", o.Level)
+	m.putString("role", o.Role)
+	m.putString("type", o.Type)
+	m.putString("user", o.User)
+	return m
+}
+
+func (o WindowsSecurityContextOptions) manifest() mapping {
+	var m mapping
+	m.putString("gmsaCredentialSpec", o.GMSACredentialSpec)
+	m.putString("gmsaCredentialSpecName", o.GMSACredentialSpecName)
+	m.putBool("hostProcess", o.HostProcess)
+	m.putString("runAsUserName", o.RunAsUserName)
 	return m
 }
 
@@ -323,15 +489,25 @@ func (s EnvVarSource) manifest() mapping {
 	}
 	if s.FieldRef != nil {
 		var f mapping
+		f.putString("apiVersion", s.FieldRef.APIVersion)
 		f.put("fieldPath", s.FieldRef.FieldPath)
 		m.put("fieldRef", f)
 	}
+	if s.FileKeyRef != nil {
+		var f mapping
+		f.put("key", s.FileKeyRef.Key)
+		if s.FileKeyRef.Optional {
+			f.put("optional", true)
+		}
+		f.put("path", s.FileKeyRef.Path)
+		f.put("volumeName", s.FileKeyRef.VolumeName)
+		m.put("fileKeyRef", f)
+	}
 	if s.ResourceFieldRef != nil {
 		var r mapping
+		r.putString("containerName", s.ResourceFieldRef.ContainerName)
 		r.put("resource", s.ResourceFieldRef.Resource)
-		if s.ResourceFieldRef.Divisor != "" {
-			r.put("divisor", s.ResourceFieldRef.Divisor)
-		}
+		r.putString("divisor", s.ResourceFieldRef.Divisor)
 		m.put("resourceFieldRef", r)
 	}
 	return m
@@ -383,4 +559,37 @@ func stringMap(kv map[string]string) mapping {
 		m.putUser(k, kv[k])
 	}
 	return m
+}
+
+// putString adds a string field unless it is empty.
+func (m *mapping) putString(key, value string) {
+	if value != "" {
+		m.put(key, value)
+	}
+}
+
+// putBool adds a bool field unless it is nil; false is written.
+func (m *mapping) putBool(key string, value *bool) {
+	if value != nil {
+		m.put(key, *value)
+	}
+}
+
+// putInt64 adds an integer field unless it is nil; 0 is written.
+func (m *mapping) putInt64(key string, value *int64) {
+	if value != nil {
+		m.put(key, *value)
+	}
+}
+
+// putStrings adds a list of strings unless it is empty.
+func (m *mapping) putStrings(key string, values []string) {
+	if len(values) == 0 {
+		return
+	}
+	list := make(sequence, 0, len(values))
+	for _, v := range values {
+		list = append(list, v)
+	}
+	m.put(key, list)
 }

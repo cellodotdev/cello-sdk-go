@@ -42,7 +42,7 @@ func pipelines() []pipeline.Pipeline {
 					},
 					Timeout: 10 * time.Minute,
 					Worker: &pipeline.Worker{
-						Replicas: pipeline.Replicas{Min: 1, Max: 5},
+						Replicas: &pipeline.Replicas{Min: 1, Max: 5},
 						Capacity: 4,
 					},
 				},

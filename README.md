@@ -239,13 +239,23 @@ Each row is one Go field. Paths are manifest paths; `[]` marks a list item. Opti
 | `RateLimitPause` | `Max` | `spec.stages[].rateLimit.pause.max` | never when `Pause` is set |
 | `Stage` | `Timeout` | `spec.stages[].timeout` | zero |
 | `Stage` | `Worker` | `spec.stages[].worker` | nil |
-| `Worker` | `Replicas` | `spec.stages[].worker.replicas` | never when `Worker` is set |
+| `Worker` | `Mode` | `spec.stages[].worker.mode` (`Deployment` or `Job`) | empty (the CRD default, Deployment) |
+| `Worker` | `Replicas` | `spec.stages[].worker.replicas` | nil; required for Deployment, not allowed for Job |
 | `Replicas` | `Min` | `spec.stages[].worker.replicas.min` | never (always written) |
 | `Replicas` | `Max` | `spec.stages[].worker.replicas.max` | never (always written) |
 | `Worker` | `Capacity` | `spec.stages[].worker.capacity` | zero |
-| `Worker` | `ImagePullSecrets` | `spec.stages[].worker.imagePullSecrets[].name` | no entries |
 | `Worker` | `Env` | `spec.stages[].worker.env[]` | no entries |
 | `Worker` | `EnvFrom` | `spec.stages[].worker.envFrom[]` | no entries |
+| `Worker` | `Resources` | `spec.stages[].worker.resources` (`claims`, `limits`, `requests`; quantities are strings) | nil |
+| `Worker` | `ServiceAccountName` | `spec.stages[].worker.serviceAccountName` | empty |
+| `Worker` | `ImagePullSecrets` | `spec.stages[].worker.imagePullSecrets[].name` | no entries |
+| `Worker` | `NodeSelector` | `spec.stages[].worker.nodeSelector` | no entries |
+| `Worker` | `Tolerations` | `spec.stages[].worker.tolerations[]` (`Toleration`: `effect`, `key`, `operator`, `tolerationSeconds`, `value`) | no entries |
+| `Worker` | `TerminationGracePeriodSeconds` | `spec.stages[].worker.terminationGracePeriodSeconds` | nil (0 is written) |
+| `Worker` | `PodLabels` | `spec.stages[].worker.podLabels` | no entries |
+| `Worker` | `PodAnnotations` | `spec.stages[].worker.podAnnotations` | no entries |
+| `Worker` | `PodSecurityContext` | `spec.stages[].worker.podSecurityContext` (`PodSecurityContext`, every field of the core/v1 type) | nil |
+| `Worker` | `SecurityContext` | `spec.stages[].worker.securityContext` (`SecurityContext`, every field of the core/v1 type) | nil |
 | `EnvVar` | `Name` | `spec.stages[].worker.env[].name` | never (required) |
 | `EnvVar` | `Value` | `spec.stages[].worker.env[].value` | empty |
 | `EnvVar` | `ValueFrom` | `spec.stages[].worker.env[].valueFrom` | nil |
@@ -253,10 +263,13 @@ Each row is one Go field. Paths are manifest paths; `[]` marks a list item. Opti
 | `EnvVarSource` | `ConfigMapKeyRef` | `spec.stages[].worker.env[].valueFrom.configMapKeyRef` | nil |
 | `EnvVarSource` | `FieldRef` | `spec.stages[].worker.env[].valueFrom.fieldRef` | nil |
 | `EnvVarSource` | `ResourceFieldRef` | `spec.stages[].worker.env[].valueFrom.resourceFieldRef` | nil |
+| `EnvVarSource` | `FileKeyRef` | `spec.stages[].worker.env[].valueFrom.fileKeyRef` (`key`, `optional`, `path`, `volumeName`) | nil |
 | `KeyRef` | `Name` | `spec.stages[].worker.env[].valueFrom.{secretKeyRef,configMapKeyRef}.name` | never (required) |
 | `KeyRef` | `Key` | `spec.stages[].worker.env[].valueFrom.{secretKeyRef,configMapKeyRef}.key` | never (required) |
 | `KeyRef` | `Optional` | `spec.stages[].worker.env[].valueFrom.{secretKeyRef,configMapKeyRef}.optional` | `false` |
+| `FieldRef` | `APIVersion` | `spec.stages[].worker.env[].valueFrom.fieldRef.apiVersion` | empty |
 | `FieldRef` | `FieldPath` | `spec.stages[].worker.env[].valueFrom.fieldRef.fieldPath` | never (required) |
+| `ResourceFieldRef` | `ContainerName` | `spec.stages[].worker.env[].valueFrom.resourceFieldRef.containerName` | empty |
 | `ResourceFieldRef` | `Resource` | `spec.stages[].worker.env[].valueFrom.resourceFieldRef.resource` | never (required) |
 | `ResourceFieldRef` | `Divisor` | `spec.stages[].worker.env[].valueFrom.resourceFieldRef.divisor` | empty |
 | `EnvFromSource` | `Prefix` | `spec.stages[].worker.envFrom[].prefix` | empty |
