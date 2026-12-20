@@ -20,6 +20,7 @@ All notable changes to this module are recorded here, following [Keep a Changelo
 
 ### Changed
 
+- `make conformance-negative` also runs a worker that sends malformed results (`CONFORMANCE_FAULT=bad-result`), which must fail the `result` scenario.
 - `client.TriggerRun` rejects an idempotency key, concurrency key or trace header that cannot be sent as a header value before it sends anything, naming the header and not the value.
 - Breaking: `pipeline.Worker.Replicas` is a `*pipeline.Replicas`, as a Job worker must not set it. Write `Replicas: &pipeline.Replicas{Min: 1, Max: 5}`.
 - The default worker name is `HOSTNAME` (the pod name in Kubernetes) before `os.Hostname()`.

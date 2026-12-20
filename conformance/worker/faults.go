@@ -1,13 +1,16 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httputil"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -15,6 +18,7 @@ import (
 // The values of CONFORMANCE_FAULT. Each breaks one rule of the worker contract.
 const (
 	faultNoHeartbeat = "no-heartbeat" // never lets a heartbeat reach the orchestrator
+	faultBadResult   = "bad-result"   // sends results with a field the protocol does not define instead of status
 )
 
 // installFault arms fault and returns the orchestrator URL the worker must use: upstream itself, or
@@ -26,6 +30,8 @@ func installFault(fault, upstream string) (string, error) {
 		return upstream, nil
 	case faultNoHeartbeat:
 		return startProxy(upstream, swallowHeartbeats)
+	case faultBadResult:
+		return startProxy(upstream, renameResultStatus)
 	default:
 		return "", fmt.Errorf("unknown CONFORMANCE_FAULT %q", fault)
 	}
@@ -40,6 +46,37 @@ func swallowHeartbeats(w http.ResponseWriter, r *http.Request) bool {
 	w.Header().Set("Content-Type", "application/json")
 	_, _ = io.WriteString(w, `{"stopTaskIds":[]}`)
 	return true
+}
+
+// renameResultStatus forwards every result with its status field renamed to state. The
+// orchestrator must refuse such a body with a 400, so the result scenario fails: it proves that
+// the scenario looks at the results a worker sends, not only at the tasks it takes.
+func renameResultStatus(_ http.ResponseWriter, r *http.Request) bool {
+	if r.Method != http.MethodPost || !strings.HasSuffix(r.URL.Path, "/result") {
+		return false
+	}
+	body, err := io.ReadAll(r.Body)
+	if err != nil {
+		return false
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(body, &fields); err != nil {
+		r.Body = io.NopCloser(bytes.NewReader(body)) // not ours to repair: forward what the worker sent
+		return false
+	}
+	if status, ok := fields["status"]; ok {
+		delete(fields, "status")
+		fields["state"] = status
+	}
+	renamed, err := json.Marshal(fields)
+	if err != nil {
+		r.Body = io.NopCloser(bytes.NewReader(body))
+		return false
+	}
+	r.Body = io.NopCloser(bytes.NewReader(renamed))
+	r.ContentLength = int64(len(renamed))
+	r.Header.Set("Content-Length", strconv.Itoa(len(renamed)))
+	return false
 }
 
 // startProxy serves a reverse proxy to upstream on a free loopback port and returns its URL.

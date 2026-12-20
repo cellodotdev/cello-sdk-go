@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Runs cello's protocol conformance suite against the worker in conformance/worker.
 #   conformance.sh reference   the worker must pass every scenario
-#   conformance.sh negative    a worker that never heartbeats must fail the heartbeat scenario
+#   conformance.sh negative    faulty workers must fail the scenario that covers the fault: one that never
+#                              heartbeats fails heartbeat, one that sends malformed results fails result
 # The cello version comes from cello.version. By default the orchestrator and runner images are
 # pulled from ghcr.io. With CELLO_SRC set to a cello checkout at that version
 # they are built from it instead.
@@ -41,19 +42,20 @@ else
 fi
 docker build -q -f conformance/worker/Dockerfile -t "$WORKER" .
 
-flags=()
-if [ "$mode" = negative ]; then
-  flags=(--worker-env CONFORMANCE_FAULT=no-heartbeat --scenario heartbeat)
-fi
-
-# The runner's exit code is the result; keep it while tee still writes the report.
-set +e
-docker run --rm -v /var/run/docker.sock:/var/run/docker.sock "$RUNNER" \
-  --orchestrator-image "$ORCHESTRATOR" --worker-image "$WORKER" ${flags[@]+"${flags[@]}"} | tee "$report"
-status=${PIPESTATUS[0]}
-set -e
+# run_runner <report> [runner flags...]: runs the runner and leaves its exit code in $status. The
+# exit code is the result; it is kept while tee still writes the report.
+run_runner() {
+  local out=$1
+  shift
+  set +e
+  docker run --rm -v /var/run/docker.sock:/var/run/docker.sock "$RUNNER" \
+    --orchestrator-image "$ORCHESTRATOR" --worker-image "$WORKER" "$@" | tee "$out"
+  status=${PIPESTATUS[0]}
+  set -e
+}
 
 if [ "$mode" = reference ]; then
+  run_runner "$report"
   if [ "$status" -ne 0 ]; then
     echo "conformance (reference): the runner exited $status; see $report" >&2
     exit 1
@@ -62,8 +64,18 @@ if [ "$mode" = reference ]; then
   exit 0
 fi
 
-if [ "$status" -eq 0 ] || ! grep -q '^FAIL heartbeat:' "$report"; then
-  echo "conformance (negative): a worker without heartbeats must fail the heartbeat scenario (runner exit $status); see $report" >&2
-  exit 1
-fi
+# negative_check <fault> <scenario>: a worker with the fault must fail the scenario.
+negative_check() {
+  local fault=$1 scenario=$2
+  local out=".build/conformance/negative-$fault.txt"
+  run_runner "$out" --worker-env "CONFORMANCE_FAULT=$fault" --scenario "$scenario"
+  if [ "$status" -eq 0 ] || ! grep -q "^FAIL $scenario:" "$out"; then
+    echo "conformance (negative): a worker with the $fault fault must fail the $scenario scenario (runner exit $status); see $out" >&2
+    exit 1
+  fi
+  echo "conformance (negative): $fault fails $scenario"
+}
+
+negative_check no-heartbeat heartbeat
+negative_check bad-result result
 echo "conformance (negative): ok"
