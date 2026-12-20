@@ -31,7 +31,7 @@
 //
 // Workers that the orchestrator manages set CELLO_WORKER_NAMESPACE and CELLO_WORKER_PIPELINE,
 // which scope the worker to one pipeline stage's queue and are sent at registration (set both or
-// neither), and CELLO_WORKER_DRAIN_TIMEOUT_SECONDS (1 to 86400), which overrides
+// neither; Options.Scope sets the same in code and the variables win), and CELLO_WORKER_DRAIN_TIMEOUT_SECONDS (1 to 86400), which overrides
 // Options.DrainTimeout so that the drain ends before the pod's grace period does.
 //
 // # Run

@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/cellodotdev/cello-sdk-go/internal/dnsname"
 )
 
 // The bounds below are the CRD's markers in api/v1alpha1/pipeline_types.go.
@@ -17,13 +19,7 @@ const (
 	maxPercent     = 100
 	maxCapacity    = 1024
 	maxDurationLen = 32
-	maxNameLen     = 63
-	maxSubdomain   = 253
 )
-
-// dnsLabel is the grammar of stage names, which are also task names, and of
-// namespaces.
-var dnsLabel = regexp.MustCompile(`^[a-z0-9]([-a-z0-9]*[a-z0-9])?$`)
 
 // Validate reports every rule the pipeline breaks, joined into one error. Nil means
 // the manifest satisfies the Pipeline schema and its CEL rules.
@@ -50,10 +46,10 @@ func (v *violations) metadata(p Pipeline) {
 	switch {
 	case p.Name == "":
 		v.add("metadata.name", "is required")
-	case !isSubdomain(p.Name):
-		v.add("metadata.name", "%q is not a DNS-1123 subdomain of at most %d characters", p.Name, maxSubdomain)
+	case !dnsname.IsSubdomain(p.Name):
+		v.add("metadata.name", "%q is not a DNS-1123 subdomain of at most %d characters", p.Name, dnsname.MaxSubdomain)
 	}
-	if p.Namespace != "" && !isDNSLabel(p.Namespace) {
+	if p.Namespace != "" && !dnsname.IsLabel(p.Namespace) {
 		v.add("metadata.namespace", "%q is not a DNS-1123 label", p.Namespace)
 	}
 	for _, key := range sortedKeys(p.Labels) {
@@ -130,8 +126,8 @@ func (v *violations) stages(stages []Stage) {
 }
 
 func (v *violations) stage(path string, s Stage) {
-	if !isDNSLabel(s.Name) {
-		v.add(path+".name", "%q must match %s and be at most %d characters", s.Name, dnsLabel, maxNameLen)
+	if !dnsname.IsLabel(s.Name) {
+		v.add(path+".name", "%q must match %s and be at most %d characters", s.Name, dnsname.LabelPattern(), dnsname.MaxLabel)
 	}
 	if s.Image == "" {
 		v.add(path+".image", "is required")
@@ -256,8 +252,8 @@ func (v *violations) worker(path string, w Worker) {
 		v.add(path+".capacity", "must be 1 to %d, is %d", maxCapacity, w.Capacity)
 	}
 	for i, name := range w.ImagePullSecrets {
-		if !isSubdomain(name) {
-			v.add(fmt.Sprintf("%s.imagePullSecrets[%d].name", path, i), "%q is not a DNS-1123 subdomain of at most %d characters", name, maxSubdomain)
+		if !dnsname.IsSubdomain(name) {
+			v.add(fmt.Sprintf("%s.imagePullSecrets[%d].name", path, i), "%q is not a DNS-1123 subdomain of at most %d characters", name, dnsname.MaxSubdomain)
 		}
 	}
 	for i, e := range w.Env {
@@ -343,13 +339,13 @@ func (v *violations) keyRef(path string, k KeyRef) {
 	case k.Key == "":
 		v.add(path+".key", "is required")
 	case !isConfigKey(k.Key):
-		v.add(path+".key", "%q is not a Secret or ConfigMap key (at most %d letters, digits, '-', '_' or '.'; not \".\" and not starting with \"..\")", k.Key, maxSubdomain)
+		v.add(path+".key", "%q is not a Secret or ConfigMap key (at most %d letters, digits, '-', '_' or '.'; not \".\" and not starting with \"..\")", k.Key, dnsname.MaxSubdomain)
 	}
 }
 
 func (v *violations) sourceName(path, name string) {
-	if !isSubdomain(name) {
-		v.add(path, "%q is not a DNS-1123 subdomain of at most %d characters", name, maxSubdomain)
+	if !dnsname.IsSubdomain(name) {
+		v.add(path, "%q is not a DNS-1123 subdomain of at most %d characters", name, dnsname.MaxSubdomain)
 	}
 }
 
@@ -405,7 +401,7 @@ func (v *violations) envFrom(path string, e EnvFromSource) {
 
 // isConfigKey applies the Kubernetes rule for Secret and ConfigMap keys.
 func isConfigKey(s string) bool {
-	return len(s) <= maxSubdomain && configKey.MatchString(s) && s != "." && !strings.HasPrefix(s, "..")
+	return len(s) <= dnsname.MaxSubdomain && configKey.MatchString(s) && s != "." && !strings.HasPrefix(s, "..")
 }
 
 // isEnvFieldPath reports whether p is a downward API field usable in an environment variable.
@@ -498,26 +494,8 @@ func isQualifiedName(s string) bool {
 	if !found {
 		name, prefix = s, ""
 	}
-	if found && !isSubdomain(prefix) {
+	if found && !dnsname.IsSubdomain(prefix) {
 		return false
 	}
 	return name != "" && len(name) <= maxLabelPart && labelName.MatchString(name)
-}
-
-func isDNSLabel(s string) bool {
-	return len(s) <= maxNameLen && dnsLabel.MatchString(s)
-}
-
-// isSubdomain reports whether s is a DNS-1123 subdomain: dot-separated labels, each
-// a DNS-1123 label, within maxSubdomain characters.
-func isSubdomain(s string) bool {
-	if len(s) > maxSubdomain {
-		return false
-	}
-	for _, label := range strings.Split(s, ".") {
-		if !isDNSLabel(label) {
-			return false
-		}
-	}
-	return true
 }

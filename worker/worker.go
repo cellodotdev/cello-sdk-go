@@ -81,7 +81,7 @@ func New(o Options) (*Worker, error) {
 		return nil, err
 	}
 	o.Capacity = capacity
-	o.scope, err = resolveScope()
+	o.Scope, err = resolveScope(o.Scope)
 	if err != nil {
 		return nil, err
 	}

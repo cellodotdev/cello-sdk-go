@@ -11,6 +11,7 @@ import (
 	"time"
 
 	cello "github.com/cellodotdev/cello-sdk-go"
+	"github.com/cellodotdev/cello-sdk-go/internal/dnsname"
 )
 
 // Lifecycle says how long a worker process lives.
@@ -68,9 +69,16 @@ type Options struct {
 	// 5s deregistration inside Kubernetes' default terminationGracePeriodSeconds of 30. Negative:
 	// wait without limit.
 	DrainTimeout time.Duration
-	// scope is the pipeline stage whose queue this worker serves, from CELLO_WORKER_NAMESPACE and
-	// CELLO_WORKER_PIPELINE. Nil: unscoped.
-	scope *scope
+	// Scope restricts the worker to the queue of one pipeline stage; the orchestrator then hands
+	// it only that stage's tasks. CELLO_WORKER_NAMESPACE and CELLO_WORKER_PIPELINE, both set,
+	// override it. Nil: unscoped.
+	Scope *Scope
+}
+
+// Scope names the pipeline stage whose task queue a worker serves.
+type Scope struct {
+	Namespace string // a DNS-1123 label
+	Pipeline  string // a DNS-1123 subdomain
 }
 
 // Registration limits of the protocol.
@@ -94,24 +102,29 @@ const (
 // maxDrainTimeoutSeconds is the longest drain timeout the environment accepts: one day.
 const maxDrainTimeoutSeconds = 86400
 
-// scope is the pipeline stage whose task queue a worker serves. The orchestrator hands such a
-// worker only the tasks of that queue.
-type scope struct {
-	namespace string
-	pipeline  string
-}
-
-// resolveScope reads the scope from the environment. Neither variable set means no scope; setting
-// only one is an error, as the orchestrator needs both to name a queue.
-func resolveScope() (*scope, error) {
+// resolveScope chooses the scope: both environment variables win over the option, neither
+// leaves the option (nil: unscoped), and only one is an error, as the orchestrator needs both to
+// name a queue. The chosen pair must be valid names, which the orchestrator checks again.
+func resolveScope(option *Scope) (*Scope, error) {
 	namespace, pipeline := os.Getenv(scopeNamespaceEnv), os.Getenv(scopePipelineEnv)
+	var chosen Scope
 	switch {
-	case namespace == "" && pipeline == "":
-		return nil, nil
-	case namespace == "" || pipeline == "":
+	case namespace != "" && pipeline != "":
+		chosen = Scope{Namespace: namespace, Pipeline: pipeline}
+	case namespace != "" || pipeline != "":
 		return nil, errors.New("worker: CELLO_WORKER_NAMESPACE and CELLO_WORKER_PIPELINE must be set together")
+	case option == nil:
+		return nil, nil
+	default:
+		chosen = *option
 	}
-	return &scope{namespace: namespace, pipeline: pipeline}, nil
+	if !dnsname.IsLabel(chosen.Namespace) {
+		return nil, fmt.Errorf("worker: scope namespace %q is not a DNS-1123 label", chosen.Namespace)
+	}
+	if !dnsname.IsSubdomain(chosen.Pipeline) {
+		return nil, fmt.Errorf("worker: scope pipeline %q is not a DNS-1123 subdomain", chosen.Pipeline)
+	}
+	return &chosen, nil
 }
 
 // resolveDrainTimeout applies CELLO_WORKER_DRAIN_TIMEOUT_SECONDS over the option. Managed

@@ -334,8 +334,8 @@ func (p *pool) register(ctx context.Context) (registerResponse, error) {
 		"lifecycle":        w.o.Lifecycle,
 		"protocolVersions": protocolVersions,
 	}
-	if s := w.o.scope; s != nil {
-		req["scope"] = map[string]string{"namespace": s.namespace, "pipeline": s.pipeline}
+	if s := w.o.Scope; s != nil {
+		req["scope"] = map[string]string{"namespace": s.Namespace, "pipeline": s.Pipeline}
 	}
 	delay := time.Second
 	for {

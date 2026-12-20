@@ -4,6 +4,10 @@ All notable changes to this module are recorded here, following [Keep a Changelo
 
 ## [Unreleased]
 
+### Added
+
+- `worker.Options.Scope` scopes a worker to one pipeline stage's queue in code; `CELLO_WORKER_NAMESPACE` and `CELLO_WORKER_PIPELINE` override it. The namespace and pipeline names are checked before registration.
+
 ## [0.4.0] - 2026-12-14
 
 ### Changed

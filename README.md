@@ -68,7 +68,7 @@ w.Handle("fetch", fetch)                  // shares Options.Capacity with the ot
 
 A process runs at most `Capacity + sum of limits` tasks at once; across the cluster that is replicas times that, bounded per stage by `maxParallel`. A worker with limits appears as several workers in `GET /v1/workers`. See [ADR 0002](docs/adr/0002-task-pools.md).
 
-A managed worker also serves one queue: `CELLO_WORKER_NAMESPACE` and `CELLO_WORKER_PIPELINE` name the pipeline stage whose tasks it takes, and the SDK sends them as the registration `scope`. Set both or neither; a worker with neither takes the tasks of its names in every pipeline.
+A managed worker also serves one queue: `CELLO_WORKER_NAMESPACE` and `CELLO_WORKER_PIPELINE` name the pipeline stage whose tasks it takes, and the SDK sends them as the registration `scope`. Set both or neither; a worker with neither takes the tasks of its names in every pipeline. `worker.Options.Scope` sets the same scope in code; the variables win over it.
 
 ## Single-task workers and exit codes
 
