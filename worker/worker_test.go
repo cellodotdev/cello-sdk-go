@@ -48,8 +48,8 @@ func TestHandlerFailuresAreReported(t *testing.T) {
 		want    string
 	}{
 		{"error", func(context.Context, worker.Task) (any, error) { return nil, errors.New("boom") }, "work", "boom"},
-		{"panic", func(context.Context, worker.Task) (any, error) { panic("boom") }, "work", "panic: boom"},
-		{"unencodable output", func(context.Context, worker.Task) (any, error) { return func() {}, nil }, "work", "encode output: json: unsupported type: func()"},
+		{"panic", func(context.Context, worker.Task) (any, error) { panic("boom") }, "work", "panic: value of type string"},
+		{"unencodable output", func(context.Context, worker.Task) (any, error) { return func() {}, nil }, "work", "encode output: func() does not encode as JSON"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

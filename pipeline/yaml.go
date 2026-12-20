@@ -21,7 +21,7 @@ type mapping []field
 type field struct {
 	key     string // a literal field name, or the raw text of a user map key
 	userKey bool   // key is user-supplied and is quoted when written
-	value   any    // string, int, bool, mapping or sequence
+	value   any    // string, int, int64, bool, mapping or sequence
 }
 
 // sequence is a list of scalars or mappings.
@@ -70,6 +70,8 @@ func writeField(b *strings.Builder, prefix string, indent int, f field) error {
 		b.WriteString(prefix + f.key + ": " + q + "\n")
 	case int:
 		b.WriteString(prefix + f.key + ": " + strconv.Itoa(v) + "\n")
+	case int64:
+		b.WriteString(prefix + f.key + ": " + strconv.FormatInt(v, 10) + "\n")
 	case bool:
 		b.WriteString(prefix + f.key + ": " + strconv.FormatBool(v) + "\n")
 	case mapping:
@@ -101,6 +103,8 @@ func writeSequence(b *strings.Builder, s sequence, indent int) error {
 				return err
 			}
 			b.WriteString(dash + q + "\n")
+		case int64:
+			b.WriteString(dash + strconv.FormatInt(v, 10) + "\n")
 		case mapping:
 			if err := writeMapping(b, v, indent+2, dash); err != nil {
 				return err

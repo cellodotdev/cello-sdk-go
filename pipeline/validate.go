@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/cellodotdev/cello-sdk-go/internal/dnsname"
 )
 
 // The bounds below are the CRD's markers in api/v1alpha1/pipeline_types.go.
@@ -17,13 +19,7 @@ const (
 	maxPercent     = 100
 	maxCapacity    = 1024
 	maxDurationLen = 32
-	maxNameLen     = 63
-	maxSubdomain   = 253
 )
-
-// dnsLabel is the grammar of stage names, which are also task names, and of
-// namespaces.
-var dnsLabel = regexp.MustCompile(`^[a-z0-9]([-a-z0-9]*[a-z0-9])?$`)
 
 // Validate reports every rule the pipeline breaks, joined into one error. Nil means
 // the manifest satisfies the Pipeline schema and its CEL rules.
@@ -32,6 +28,18 @@ func (p Pipeline) Validate() error {
 	v.metadata(p)
 	v.spec(p)
 	return v.err()
+}
+
+// Warnings lists the deprecations in p, each as "pipeline: <name>: <manifest path>: <message>".
+// They do not affect Validate: a pipeline with warnings is still valid.
+func (p Pipeline) Warnings() []string {
+	var out []string
+	for i, s := range p.Stages {
+		if s.FanOut == PerAvailableWorker {
+			out = append(out, fmt.Sprintf("pipeline: %s: spec.stages[%d].fanOut: PerAvailableWorker is deprecated; use PerItem with maxParallel", p.Name, i))
+		}
+	}
+	return out
 }
 
 // violations collects rule breaks with their manifest field paths.
@@ -50,24 +58,29 @@ func (v *violations) metadata(p Pipeline) {
 	switch {
 	case p.Name == "":
 		v.add("metadata.name", "is required")
-	case !isSubdomain(p.Name):
-		v.add("metadata.name", "%q is not a DNS-1123 subdomain of at most %d characters", p.Name, maxSubdomain)
+	case !dnsname.IsSubdomain(p.Name):
+		v.add("metadata.name", "%q is not a DNS-1123 subdomain of at most %d characters", p.Name, dnsname.MaxSubdomain)
 	}
-	if p.Namespace != "" && !isDNSLabel(p.Namespace) {
+	if p.Namespace != "" && !dnsname.IsLabel(p.Namespace) {
 		v.add("metadata.namespace", "%q is not a DNS-1123 label", p.Namespace)
 	}
-	for _, key := range sortedKeys(p.Labels) {
-		path := "metadata.labels[" + key + "]"
-		if !isQualifiedName(key) {
-			v.add(path, "the key is not a Kubernetes qualified name (optional DNS subdomain prefix and \"/\", then at most %d letters, digits, '-', '_' or '.', starting and ending alphanumeric)", maxLabelPart)
-		}
-		if !isLabelValue(p.Labels[key]) {
-			v.add(path, "%q is not a label value (empty, or at most %d letters, digits, '-', '_' or '.', starting and ending alphanumeric)", p.Labels[key], maxLabelPart)
-		}
-	}
+	v.labels("metadata.labels", p.Labels)
 	for _, key := range sortedKeys(p.Annotations) {
 		if !isQualifiedName(key) {
 			v.add("metadata.annotations["+key+"]", "the key is not a Kubernetes qualified name")
+		}
+	}
+}
+
+// labels checks the keys and values of a label map.
+func (v *violations) labels(path string, m map[string]string) {
+	for _, key := range sortedKeys(m) {
+		at := path + "[" + key + "]"
+		if !isQualifiedName(key) {
+			v.add(at, "the key is not a Kubernetes qualified name (optional DNS subdomain prefix and \"/\", then at most %d letters, digits, '-', '_' or '.', starting and ending alphanumeric)", maxLabelPart)
+		}
+		if !isLabelValue(m[key]) {
+			v.add(at, "%q is not a label value (empty, or at most %d letters, digits, '-', '_' or '.', starting and ending alphanumeric)", m[key], maxLabelPart)
 		}
 	}
 }
@@ -130,8 +143,8 @@ func (v *violations) stages(stages []Stage) {
 }
 
 func (v *violations) stage(path string, s Stage) {
-	if !isDNSLabel(s.Name) {
-		v.add(path+".name", "%q must match %s and be at most %d characters", s.Name, dnsLabel, maxNameLen)
+	if !dnsname.IsLabel(s.Name) {
+		v.add(path+".name", "%q must match %s and be at most %d characters", s.Name, dnsname.LabelPattern(), dnsname.MaxLabel)
 	}
 	if s.Image == "" {
 		v.add(path+".image", "is required")
@@ -150,6 +163,9 @@ func (v *violations) stage(path string, s Stage) {
 	v.optionalDuration(path+".timeout", s.Timeout)
 	if s.Worker != nil {
 		v.worker(path+".worker", *s.Worker)
+		if s.Worker.Mode == Job && s.MaxParallel == 0 {
+			v.add(path+".maxParallel", "is required with worker mode Job")
+		}
 	}
 }
 
@@ -242,22 +258,50 @@ func (v *violations) pause(path string, p RateLimitPause) {
 }
 
 func (v *violations) worker(path string, w Worker) {
-	r := w.Replicas
-	if r.Min < 0 {
-		v.add(path+".replicas.min", "must be 0 or more, is %d", r.Min)
+	job := w.Mode == Job
+	switch w.Mode {
+	case "", Deployment, Job:
+	default:
+		v.add(path+".mode", "%q is not Deployment or Job", w.Mode)
 	}
-	if r.Max < 1 {
-		v.add(path+".replicas.max", "must be 1 or more, is %d", r.Max)
+	switch {
+	case w.Replicas == nil && !job:
+		v.add(path+".replicas", "is required with mode Deployment")
+	case w.Replicas != nil && job:
+		v.add(path+".replicas", "is not allowed with mode Job")
+	case w.Replicas != nil:
+		r := *w.Replicas
+		if r.Min < 0 {
+			v.add(path+".replicas.min", "must be 0 or more, is %d", r.Min)
+		}
+		if r.Max < 1 {
+			v.add(path+".replicas.max", "must be 1 or more, is %d", r.Max)
+		}
+		if r.Min > r.Max {
+			v.add(path+".replicas", "min %d is greater than max %d", r.Min, r.Max)
+		}
 	}
-	if r.Min > r.Max {
-		v.add(path+".replicas", "min %d is greater than max %d", r.Min, r.Max)
-	}
-	if w.Capacity != 0 && (w.Capacity < 1 || w.Capacity > maxCapacity) {
+	switch {
+	case job && w.Capacity != 0 && w.Capacity != 1:
+		v.add(path+".capacity", "must be 1 with mode Job")
+	case w.Capacity != 0 && (w.Capacity < 1 || w.Capacity > maxCapacity):
 		v.add(path+".capacity", "must be 1 to %d, is %d", maxCapacity, w.Capacity)
 	}
+	if w.ServiceAccountName != "" {
+		v.sourceName(path+".serviceAccountName", w.ServiceAccountName)
+	}
+	if g := w.TerminationGracePeriodSeconds; g != nil && *g < 0 {
+		v.add(path+".terminationGracePeriodSeconds", "must be 0 or more, is %d", *g)
+	}
+	v.labels(path+".podLabels", w.PodLabels)
+	for _, key := range sortedKeys(w.PodAnnotations) {
+		if !isQualifiedName(key) {
+			v.add(path+".podAnnotations["+key+"]", "the key is not a Kubernetes qualified name")
+		}
+	}
 	for i, name := range w.ImagePullSecrets {
-		if !isSubdomain(name) {
-			v.add(fmt.Sprintf("%s.imagePullSecrets[%d].name", path, i), "%q is not a DNS-1123 subdomain of at most %d characters", name, maxSubdomain)
+		if !dnsname.IsSubdomain(name) {
+			v.add(fmt.Sprintf("%s.imagePullSecrets[%d].name", path, i), "%q is not a DNS-1123 subdomain of at most %d characters", name, dnsname.MaxSubdomain)
 		}
 	}
 	for i, e := range w.Env {
@@ -267,6 +311,9 @@ func (v *violations) worker(path string, w Worker) {
 		v.envFrom(fmt.Sprintf("%s.envFrom[%d]", path, i), e)
 	}
 }
+
+// envSourceNames lists the sources of EnvVarSource in the manifest's spelling.
+const envSourceNames = "secretKeyRef, configMapKeyRef, fieldRef, resourceFieldRef and fileKeyRef"
 
 // reservedEnvPrefix starts the names of the variables the orchestrator sets on
 // managed workers; its values win over worker.env.
@@ -317,11 +364,14 @@ func (v *violations) valueFrom(path string, s EnvVarSource) {
 	if s.ResourceFieldRef != nil {
 		set++
 	}
+	if s.FileKeyRef != nil {
+		set++
+	}
 	switch {
 	case set == 0:
-		v.add(path, "sets none of secretKeyRef, configMapKeyRef, fieldRef and resourceFieldRef")
+		v.add(path, "sets none of %s", envSourceNames)
 	case set > 1:
-		v.add(path, "sets more than one of secretKeyRef, configMapKeyRef, fieldRef and resourceFieldRef")
+		v.add(path, "sets more than one of %s", envSourceNames)
 	}
 	if s.SecretKeyRef != nil {
 		v.keyRef(path+".secretKeyRef", *s.SecretKeyRef)
@@ -335,6 +385,17 @@ func (v *violations) valueFrom(path string, s EnvVarSource) {
 	if s.ResourceFieldRef != nil {
 		v.resourceFieldRef(path+".resourceFieldRef", *s.ResourceFieldRef)
 	}
+	if s.FileKeyRef != nil {
+		v.fileKeyRef(path+".fileKeyRef", *s.FileKeyRef)
+	}
+}
+
+func (v *violations) fileKeyRef(path string, f FileKeyRef) {
+	for _, field := range []struct{ name, value string }{{"key", f.Key}, {"path", f.Path}, {"volumeName", f.VolumeName}} {
+		if field.value == "" {
+			v.add(path+"."+field.name, "is required")
+		}
+	}
 }
 
 func (v *violations) keyRef(path string, k KeyRef) {
@@ -343,13 +404,13 @@ func (v *violations) keyRef(path string, k KeyRef) {
 	case k.Key == "":
 		v.add(path+".key", "is required")
 	case !isConfigKey(k.Key):
-		v.add(path+".key", "%q is not a Secret or ConfigMap key (at most %d letters, digits, '-', '_' or '.'; not \".\" and not starting with \"..\")", k.Key, maxSubdomain)
+		v.add(path+".key", "%q is not a Secret or ConfigMap key (at most %d letters, digits, '-', '_' or '.'; not \".\" and not starting with \"..\")", k.Key, dnsname.MaxSubdomain)
 	}
 }
 
 func (v *violations) sourceName(path, name string) {
-	if !isSubdomain(name) {
-		v.add(path, "%q is not a DNS-1123 subdomain of at most %d characters", name, maxSubdomain)
+	if !dnsname.IsSubdomain(name) {
+		v.add(path, "%q is not a DNS-1123 subdomain of at most %d characters", name, dnsname.MaxSubdomain)
 	}
 }
 
@@ -405,7 +466,7 @@ func (v *violations) envFrom(path string, e EnvFromSource) {
 
 // isConfigKey applies the Kubernetes rule for Secret and ConfigMap keys.
 func isConfigKey(s string) bool {
-	return len(s) <= maxSubdomain && configKey.MatchString(s) && s != "." && !strings.HasPrefix(s, "..")
+	return len(s) <= dnsname.MaxSubdomain && configKey.MatchString(s) && s != "." && !strings.HasPrefix(s, "..")
 }
 
 // isEnvFieldPath reports whether p is a downward API field usable in an environment variable.
@@ -498,26 +559,8 @@ func isQualifiedName(s string) bool {
 	if !found {
 		name, prefix = s, ""
 	}
-	if found && !isSubdomain(prefix) {
+	if found && !dnsname.IsSubdomain(prefix) {
 		return false
 	}
 	return name != "" && len(name) <= maxLabelPart && labelName.MatchString(name)
-}
-
-func isDNSLabel(s string) bool {
-	return len(s) <= maxNameLen && dnsLabel.MatchString(s)
-}
-
-// isSubdomain reports whether s is a DNS-1123 subdomain: dot-separated labels, each
-// a DNS-1123 label, within maxSubdomain characters.
-func isSubdomain(s string) bool {
-	if len(s) > maxSubdomain {
-		return false
-	}
-	for _, label := range strings.Split(s, ".") {
-		if !isDNSLabel(label) {
-			return false
-		}
-	}
-	return true
 }

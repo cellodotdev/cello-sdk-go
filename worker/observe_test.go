@@ -183,10 +183,10 @@ func TestOnFailureRunsOncePerFailedResult(t *testing.T) {
 		slices.Sort(failures)
 		want := []string{
 			"bad: boom",
-			"explodes: panic: kaboom",
+			"explodes: panic: value of type string",
 			"fatal: never",
 			"panic-in-hook: hooked",
-			"unencodable: encode output: json: unsupported type: func()",
+			"unencodable: encode output: func() does not encode as JSON",
 		}
 		if !slices.Equal(failures, want) {
 			t.Fatalf("hook calls = %q\nwant       %q", failures, want)
@@ -277,7 +277,7 @@ func TestPanicInInterceptorFailsTheTask(t *testing.T) {
 		if err := stop(); err != nil {
 			t.Fatal(err)
 		}
-		if res.Status != "failed" || res.Error != "panic: interceptor bug" {
+		if res.Status != "failed" || res.Error != "panic: value of type string" {
 			t.Fatalf("result = %+v, want a failure that names the panic", res)
 		}
 	})

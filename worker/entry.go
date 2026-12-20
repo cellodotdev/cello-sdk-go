@@ -20,11 +20,20 @@ func SignalContext(parent context.Context) (context.Context, context.CancelFunc)
 // worker ends because its task failed or asked for a retry.
 var ErrTaskFailed = errors.New("worker: task failed")
 
+// ErrTaskFailedFinal is what a single-task worker's Run returns, in addition to ErrTaskFailed,
+// when its task failed with NonRetryable and the orchestrator was told so. It is not returned
+// when the orchestrator lacks the result-retry feature: the failure is then reported as a plain
+// one and the orchestrator may retry it.
+var ErrTaskFailedFinal = errors.New("worker: task failed without retry")
+
 // Exit codes of ExitCode, for a Kubernetes Job or any supervisor that reads the process status.
 const (
 	ExitOK         = 0 // Run returned nil: the single task succeeded, or the long-running worker shut down
 	ExitTaskFailed = 1 // the single task failed or asked for a retry (ErrTaskFailed)
 	ExitError      = 2 // anything else: invalid options or registration, a rejected registration, a lost session
+	// ExitTaskFailedFinal is for a single task that failed without retry (ErrTaskFailedFinal). A Job
+	// can map it to a pod failure policy that stops retrying, such as FailJob.
+	ExitTaskFailedFinal = 3
 )
 
 // ExitCode maps the error of Run to a process exit status.
@@ -32,6 +41,8 @@ func ExitCode(err error) int {
 	switch {
 	case err == nil:
 		return ExitOK
+	case errors.Is(err, ErrTaskFailedFinal):
+		return ExitTaskFailedFinal
 	case errors.Is(err, ErrTaskFailed):
 		return ExitTaskFailed
 	default:

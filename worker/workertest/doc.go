@@ -22,7 +22,7 @@
 // long-polling assignment, oldest first and up to the worker's capacity, results with the retry,
 // non-retryable and stage-pause outcomes, task deadlines (a task past its
 // deadline fails with message timeout and is listed in the next stop list), drain, input and output payloads by reference, and deregistration. The register
-// response lists the eight protocol 1.1 features unless WithFeatures or WithProtocolVersion say
+// response lists the nine protocol 1.1 features unless WithFeatures or WithProtocolVersion say
 // otherwise.
 //
 // It is a protocol double, not a second orchestrator. It does not run pipelines or apply stage

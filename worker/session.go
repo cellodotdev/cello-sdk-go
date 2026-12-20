@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"runtime/debug"
 	"slices"
 	"sync"
 	"time"
@@ -17,7 +18,6 @@ import (
 )
 
 const (
-	maxRegisterDelay      = 10 * time.Second
 	deregisterTimeout     = 5 * time.Second
 	cancelGrace           = 2 * time.Second // what cancelled handlers get to return before the worker deregisters
 	defaultMaxInlineBytes = 1 << 20
@@ -324,7 +324,8 @@ func (s *session) waitForHandlers(drainBy time.Time) {
 	}
 }
 
-// register retries on network errors and 5xx with backoff from 1s to 10s; anything else is fatal.
+// register retries on network errors and 5xx with Options.RegisterBackoff (1s to 10s by default);
+// anything else is fatal.
 func (p *pool) register(ctx context.Context) (registerResponse, error) {
 	w := p.w
 	req := map[string]any{
@@ -334,10 +335,11 @@ func (p *pool) register(ctx context.Context) (registerResponse, error) {
 		"lifecycle":        w.o.Lifecycle,
 		"protocolVersions": protocolVersions,
 	}
-	if s := w.o.scope; s != nil {
-		req["scope"] = map[string]string{"namespace": s.namespace, "pipeline": s.pipeline}
+	if s := w.o.Scope; s != nil {
+		req["scope"] = map[string]string{"namespace": s.Namespace, "pipeline": s.Pipeline}
 	}
-	delay := time.Second
+	backoff := w.o.RegisterBackoff
+	delay := backoff.Initial
 	for {
 		var resp registerResponse
 		err := w.api.JSON(ctx, http.MethodPost, "/v1/workers", w.o.RequestTimeout, req, &resp)
@@ -350,26 +352,32 @@ func (p *pool) register(ctx context.Context) (registerResponse, error) {
 		if !errors.Is(err, cello.ErrUnavailable) {
 			return registerResponse{}, fmt.Errorf("worker: register: %w", err)
 		}
-		w.o.Logger.WarnContext(ctx, "register failed; retrying", "error", err, "delay", delay)
-		if !sleep(ctx, delay) {
+		wait := delay
+		var ce *cello.Error
+		if errors.As(err, &ce) {
+			wait = max(delay, ce.RetryAfter)
+		}
+		w.o.Logger.WarnContext(ctx, "register failed; retrying", "error", err, "delay", wait)
+		if !sleep(ctx, wait) {
 			return registerResponse{}, ctx.Err()
 		}
-		delay = min(delay*2, maxRegisterDelay)
+		delay = min(delay*2, backoff.Max)
 	}
 }
 
 func (s *session) heartbeat(ctx context.Context, interval time.Duration) {
-	ticker := time.NewTicker(interval)
-	defer ticker.Stop()
+	timer := time.NewTimer(interval)
+	defer timer.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case <-ticker.C:
+		case <-timer.C:
 		}
 		var resp struct {
 			StopTaskIDs []string `json:"stopTaskIds"`
 		}
+		next := interval
 		sent, err := s.heartbeatCall(ctx, &resp)
 		switch {
 		case err == nil:
@@ -383,7 +391,11 @@ func (s *session) heartbeat(ctx context.Context, interval time.Duration) {
 			return
 		case ctx.Err() == nil:
 			s.log.WarnContext(ctx, "heartbeat failed", "error", err)
+			if wait, ok := announcedWait(err); ok {
+				next = max(interval, wait)
+			}
 		}
+		timer.Reset(next)
 	}
 }
 
@@ -430,8 +442,9 @@ func (s *session) pollLoop(ctx context.Context, timeout time.Duration) {
 				s.end(fmt.Errorf("worker: poll: %w", err))
 				return
 			default:
-				s.log.WarnContext(ctx, "poll failed", "error", err)
-				sleep(ctx, time.Second)
+				delay := pollRetryDelay(err)
+				s.log.WarnContext(ctx, "poll failed", "error", err, "delay", delay)
+				sleep(ctx, delay)
 			}
 			continue
 		}
@@ -555,7 +568,9 @@ func (s *session) invoke(ctx context.Context, task Task) (output any, err error)
 	}
 	defer func() {
 		if r := recover(); r != nil {
-			output, err = nil, fmt.Errorf("panic: %v", r)
+			// The value may hold task data, so only its type is reported; the log has the rest.
+			s.taskLog(task).ErrorContext(ctx, "handler panicked", "panic", fmt.Sprint(r), "stack", string(debug.Stack()))
+			output, err = nil, fmt.Errorf("panic: value of type %T", r)
 		}
 	}()
 	// The first interceptor is the outermost, so wrap from the last.
@@ -734,19 +749,59 @@ func isWorkerNotFound(err error) bool {
 	return errors.As(err, &ce) && ce.Status == http.StatusNotFound && ce.Code == "worker_not_found"
 }
 
+// announcedWait returns the delay a 503 announced with Retry-After.
+func announcedWait(err error) (time.Duration, bool) {
+	var ce *cello.Error
+	if errors.As(err, &ce) && ce.Status == http.StatusServiceUnavailable && ce.RetryAfter > 0 {
+		return ce.RetryAfter, true
+	}
+	return 0, false
+}
+
+// pollRetryDelay is how long the poll loop waits after a failed poll. A 503 sets the pace: the
+// orchestrator's Retry-After, or when it sent none 1 second while it shuts down and 5 otherwise.
+// Other failures wait 1 second.
+func pollRetryDelay(err error) time.Duration {
+	var ce *cello.Error
+	if !errors.As(err, &ce) || ce.Status != http.StatusServiceUnavailable {
+		return time.Second
+	}
+	wait := ce.RetryAfter
+	if wait == 0 {
+		wait = 5 * time.Second
+		if ce.Code == "shutting_down" {
+			wait = time.Second
+		}
+	}
+	return max(time.Second, wait)
+}
+
 // retryTransient calls fn again after a network error or a 5xx, up to p.MaxAttempts tries with
-// doubling delay. Anything else, or a cancelled ctx, ends it at once.
+// doubling delay. A 503 that announces a Retry-After is waited out instead, without using up a
+// try: the orchestrator said when to come back, and ctx bounds the wait. Anything else, or a
+// cancelled ctx, ends it at once.
 func retryTransient(ctx context.Context, p RetryPolicy, fn func() error) error {
 	delay := p.InitialDelay
-	for attempt := 1; ; attempt++ {
+	attempt := 1
+	for {
 		err := fn()
-		if err == nil || !errors.Is(err, cello.ErrUnavailable) || attempt >= p.MaxAttempts || ctx.Err() != nil {
+		if err == nil || !errors.Is(err, cello.ErrUnavailable) || ctx.Err() != nil {
+			return err
+		}
+		if wait, ok := announcedWait(err); ok {
+			if !sleep(ctx, max(delay, wait)) {
+				return ctx.Err()
+			}
+			continue
+		}
+		if attempt >= p.MaxAttempts {
 			return err
 		}
 		if !sleep(ctx, delay) {
 			return ctx.Err()
 		}
 		delay *= 2
+		attempt++
 	}
 }
 
@@ -763,7 +818,8 @@ func sleep(ctx context.Context, d time.Duration) bool {
 }
 
 // singleTaskError is what Run returns for the result that ended a single-task worker: nil for
-// success, otherwise an error that satisfies errors.Is(err, ErrTaskFailed).
+// success, otherwise an error that satisfies errors.Is(err, ErrTaskFailed), and also
+// ErrTaskFailedFinal when the result told the orchestrator not to retry the task.
 func singleTaskError(body resultBody) error {
 	if body.Status == "succeeded" {
 		return nil
@@ -772,5 +828,22 @@ func singleTaskError(body resultBody) error {
 	if body.Error != nil {
 		message = body.Error.Message
 	}
-	return fmt.Errorf("%w: %s", ErrTaskFailed, message)
+	return taskFailedError{final: body.Retryable != nil && !*body.Retryable, message: message}
+}
+
+// taskFailedError is the error of a single-task worker whose task did not succeed.
+type taskFailedError struct {
+	final   bool // the result was sent with retryable false
+	message string
+}
+
+func (e taskFailedError) Error() string {
+	if e.final {
+		return "worker: task failed without retry: " + e.message
+	}
+	return "worker: task failed: " + e.message
+}
+
+func (e taskFailedError) Is(target error) bool {
+	return target == ErrTaskFailed || (e.final && target == ErrTaskFailedFinal)
 }

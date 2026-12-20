@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -218,6 +219,100 @@ func TestNoDrainRequestWithoutTheFeature(t *testing.T) {
 		}
 		if order(o, http.MethodDelete, o.Registrations()[0].WorkerID) < 0 {
 			t.Fatal("worker did not deregister")
+		}
+	})
+}
+
+func TestShutdownHooksRunInOrderAfterDeregistration(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		o := workertest.NewOrchestrator()
+		var logs syncBuffer
+		var calls []string
+		var deregistered []bool
+		var cancelled []bool
+		h := startHandle(t, o, worker.Options{Logger: slog.New(slog.NewJSONHandler(&logs, nil))}, func(w *worker.Worker) {
+			w.Handle("echo", echo)
+			hook := func(name string, fn func() error) {
+				w.OnShutdown(func(ctx context.Context) error {
+					calls = append(calls, name)
+					deregistered = append(deregistered, len(requests(o, http.MethodDelete, "")) == 1)
+					cancelled = append(cancelled, ctx.Err() != nil)
+					return fn()
+				})
+			}
+			hook("first", func() error { return nil })
+			hook("fails", func() error { return errors.New("cleanup broke") })
+			hook("panics", func() error { panic("cleanup exploded") })
+			hook("last", func() error { return nil })
+		})
+		waitFor(t, "registration", func() bool { return len(o.Registrations()) == 1 })
+		if err := h.Stop(); err != nil {
+			t.Fatal(err)
+		}
+		if want := []string{"first", "fails", "panics", "last"}; !slices.Equal(calls, want) {
+			t.Fatalf("hooks ran %v, want %v", calls, want)
+		}
+		for i := range calls {
+			if !deregistered[i] || cancelled[i] {
+				t.Fatalf("hook %s: after DELETE %t, context cancelled %t; want true, false", calls[i], deregistered[i], cancelled[i])
+			}
+		}
+		for _, want := range []string{"shutdown hook failed", "cleanup broke", "shutdown hook panicked", "cleanup exploded"} {
+			if !strings.Contains(logs.String(), want) {
+				t.Fatalf("log lacks %q:\n%s", want, logs.String())
+			}
+		}
+	})
+}
+
+func TestShutdownHooksRunWhenRegistrationIsRejected(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		o := workertest.NewOrchestrator()
+		o.FailNext(http.MethodPost, "/v1/workers", 1, http.StatusBadRequest)
+		var ran atomic.Int32
+		h := startHandle(t, o, worker.Options{}, func(w *worker.Worker) {
+			w.Handle("echo", echo)
+			w.OnShutdown(func(context.Context) error { ran.Add(1); return nil })
+		})
+		if err := h.Wait(); err == nil {
+			t.Fatal("Run returned nil, want the rejected registration")
+		}
+		if ran.Load() != 1 {
+			t.Fatalf("hook ran %d times, want once", ran.Load())
+		}
+	})
+}
+
+func TestOnShutdownProblems(t *testing.T) {
+	var logs syncBuffer
+	w, err := worker.New(worker.Options{BaseURL: "http://orchestrator.test", Logger: slog.New(slog.NewJSONHandler(&logs, nil))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.Handle("echo", echo)
+	w.OnShutdown(nil)
+	if err := w.Run(t.Context()); err == nil || !strings.Contains(err.Error(), "OnShutdown: cleanup is nil") {
+		t.Fatalf("Run error = %v, want the nil cleanup reported", err)
+	}
+}
+
+func TestOnShutdownAfterRunIsIgnored(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		o := workertest.NewOrchestrator()
+		var logs syncBuffer
+		var late atomic.Bool
+		var w *worker.Worker
+		h := startHandle(t, o, worker.Options{Logger: slog.New(slog.NewJSONHandler(&logs, nil))}, func(ww *worker.Worker) {
+			w = ww
+			w.Handle("echo", echo)
+		})
+		waitFor(t, "registration", func() bool { return len(o.Registrations()) == 1 })
+		w.OnShutdown(func(context.Context) error { late.Store(true); return nil })
+		if err := h.Stop(); err != nil {
+			t.Fatal(err)
+		}
+		if late.Load() || !strings.Contains(logs.String(), "shutdown hook registered after Run; ignored") {
+			t.Fatalf("late hook ran %t, log:\n%s", late.Load(), logs.String())
 		}
 	})
 }

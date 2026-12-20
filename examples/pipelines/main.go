@@ -42,9 +42,25 @@ func pipelines() []pipeline.Pipeline {
 					},
 					Timeout: 10 * time.Minute,
 					Worker: &pipeline.Worker{
-						Replicas: pipeline.Replicas{Min: 1, Max: 5},
+						Replicas: &pipeline.Replicas{Min: 1, Max: 5},
 						Capacity: 4,
 					},
+				},
+			},
+		},
+		{
+			Name:       "shout",
+			Namespace:  "default",
+			RunTimeout: 5 * time.Minute,
+			Stages: []pipeline.Stage{
+				{
+					Name:        "shout",
+					Image:       "ghcr.io/cellodotdev/shout:0.1.0",
+					Command:     []string{"/app/shout"},
+					MaxParallel: 2,
+					Timeout:     time.Minute,
+					// One pod per task, running the single-task worker of examples/single-task.
+					Worker: &pipeline.Worker{Mode: pipeline.Job, Capacity: 1},
 				},
 			},
 		},

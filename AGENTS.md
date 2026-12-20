@@ -20,6 +20,7 @@ conformance/worker/               worker image for cello's protocol conformance 
 contrib/celloprom/                nested module: Prometheus metrics adapter
 contrib/cellootel/                nested module: OpenTelemetry interceptor
 test/crd/                         nested module: envtest validation of generated manifests
+test/contract/                    OpenAPI documents pinned from cello, compared with client operations
 docs/adr/                         architecture decision records
 scripts/                          deps-check.sh, conformance.sh, pin-cello.sh
 cello.version                     cello image tag the conformance job and CRD copy are pinned to
@@ -39,7 +40,7 @@ MUST / NEVER. Violations are bugs.
 - **Protocol:** follow cello's `worker-v1.md`. Features negotiated at registration gate what the worker sends.
 - **Secrets:** a credential is never logged, printed or put in an error message.
 - **Packages:** NEVER create packages named `util`, `common`, `helpers`, `shared`, `misc`.
-- **Generated files:** `go.sum` files are changed only by `go mod tidy`; `test/crd/testdata/*.yaml` only by `scripts/pin-cello.sh`.
+- **Generated files:** `go.sum` files are changed only by `go mod tidy`; `test/crd/testdata/*.yaml` and `test/contract/testdata/*.yaml` only by `scripts/pin-cello.sh`.
 
 ## Readability & change hygiene
 

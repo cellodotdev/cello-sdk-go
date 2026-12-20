@@ -49,7 +49,7 @@ fmt: ## Format the Go code
 conformance: ## Run cello's conformance suite against the SDK worker (CELLO_SRC=<checkout> builds cello locally)
 	scripts/conformance.sh reference
 
-conformance-negative: ## Check that a worker without heartbeats fails the heartbeat scenario
+conformance-negative: ## Check that workers without heartbeats and with malformed results fail their scenarios
 	scripts/conformance.sh negative
 
 pin-cello: ## Pin the cello version: make pin-cello version=<tag> src=<checkout at that tag>

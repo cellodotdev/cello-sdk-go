@@ -212,3 +212,71 @@ func TestTokenThatCannotBeAHeaderIsNotRetried(t *testing.T) {
 		}
 	})
 }
+
+func TestNoCredentialsIgnoresTheEnvironment(t *testing.T) {
+	t.Setenv(cello.TokenEnv, testToken)
+	synctest.Test(t, func(t *testing.T) {
+		o := workertest.NewOrchestrator()
+		stop := startWorker(t, o, worker.Options{Credentials: cello.NoCredentials{}}, func(w *worker.Worker) { w.Handle("echo", echo) })
+		o.Enqueue(workertest.Task{Name: "echo", Input: 1})
+		waitResults(t, o, 1)
+		if err := stop(); err != nil {
+			t.Fatal(err)
+		}
+		reqs := o.Requests()
+		if len(reqs) == 0 {
+			t.Fatal("no requests")
+		}
+		for _, r := range reqs {
+			if got := r.Header.Get("Authorization"); got != "" {
+				t.Fatalf("%s %s sent Authorization %q, want none", r.Method, r.Path, got)
+			}
+		}
+	})
+}
+
+func TestNameDefaultsToHOSTNAME(t *testing.T) {
+	t.Setenv("HOSTNAME", "pod-7")
+	synctest.Test(t, func(t *testing.T) {
+		o := workertest.NewOrchestrator()
+		w, err := worker.New(worker.Options{BaseURL: o.URL(), HTTPClient: o.Client(), Logger: slog.New(slog.DiscardHandler)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		w.Handle("echo", echo)
+		ctx, cancel := context.WithCancel(t.Context())
+		done := make(chan error, 1)
+		go func() { done <- w.Run(ctx) }()
+		waitFor(t, "registration", func() bool { return len(o.Registrations()) == 1 })
+		cancel()
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+		if got := o.Registrations()[0].Name; got != "pod-7" {
+			t.Fatalf("registered name = %q, want pod-7 from HOSTNAME", got)
+		}
+	})
+}
+
+func TestRegisterBackoffPacesRetries(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		o := workertest.NewOrchestrator()
+		o.FailNextRetryAfter(http.MethodPost, "/v1/workers", 3, http.StatusServiceUnavailable, -1)
+		stop := startWorker(t, o, worker.Options{RegisterBackoff: worker.Backoff{Initial: 2 * time.Second, Max: 3 * time.Second}},
+			func(w *worker.Worker) { w.Handle("echo", echo) })
+		waitFor(t, "registration", func() bool { return len(o.Registrations()) == 1 })
+		if err := stop(); err != nil {
+			t.Fatal(err)
+		}
+		got := gaps(requests(o, http.MethodPost, "/v1/workers"))
+		want := []time.Duration{2 * time.Second, 3 * time.Second, 3 * time.Second}
+		if len(got) != len(want) {
+			t.Fatalf("registration gaps = %v, want %v", got, want)
+		}
+		for i := range want {
+			if got[i] != want[i] {
+				t.Fatalf("registration gaps = %v, want %v", got, want)
+			}
+		}
+	})
+}

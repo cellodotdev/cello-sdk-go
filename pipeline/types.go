@@ -72,17 +72,31 @@ type Stage struct {
 	Worker *Worker
 }
 
-// Worker sets the replica range and per-worker capacity of a stage.
+// WorkerMode is the CRD's stage.worker.mode.
+type WorkerMode string
+
+// Worker modes.
+const (
+	// Deployment keeps a range of long-running worker replicas for the stage. It is the CRD default.
+	Deployment WorkerMode = "Deployment"
+	// Job runs one worker pod per task, as a Kubernetes Job. The worker uses the single-task
+	// lifecycle (worker.SingleTask); the stage needs MaxParallel.
+	Job WorkerMode = "Job"
+)
+
+// Worker sets how a stage's workers run: their count, concurrency, environment and the pod
+// they run in. The core/v1 types it uses are mirrors of the pinned CRD schema, with quantities
+// as strings; see docs/adr/0005-pipeline-manifests.md.
 type Worker struct {
-	// Replicas is the range of worker replicas that serve the stage.
-	Replicas Replicas
+	// Mode is Deployment or Job. Empty leaves the field out, which the CRD reads as Deployment.
+	Mode WorkerMode
+	// Replicas is the range of worker replicas that serve the stage. It is required for
+	// mode Deployment and not allowed for mode Job. Nil leaves the field out.
+	Replicas *Replicas
 	// Capacity is the number of tasks one worker runs at once. Zero leaves the
-	// field out, so the worker's own default applies. Otherwise it must be 1 to 1024.
+	// field out, so the worker's own default applies. Otherwise it must be 1 to 1024, and 1
+	// with mode Job.
 	Capacity int
-	// ImagePullSecrets names the Secrets the kubelet uses to pull the stage image.
-	// They must be in the pipeline's namespace, where the worker pods run. Each name
-	// is a DNS-1123 subdomain. Empty leaves the field out.
-	ImagePullSecrets []string
 	// Env sets environment variables of the worker container, in order; a Value may
 	// reference earlier variables as $(NAME). Names starting with CELLO_ are rejected:
 	// the orchestrator sets those itself and its values win. Empty leaves the field out.
@@ -90,6 +104,32 @@ type Worker struct {
 	// EnvFrom imports every key of a Secret or ConfigMap as a variable. Keys starting
 	// with CELLO_ are overridden by the orchestrator. Empty leaves the field out.
 	EnvFrom []EnvFromSource
+	// Resources are the compute resource requests and limits of the worker container. Nil
+	// leaves the field out.
+	Resources *ResourceRequirements
+	// ServiceAccountName is the ServiceAccount the worker pods run as, a DNS-1123 subdomain.
+	// Empty leaves the field out.
+	ServiceAccountName string
+	// ImagePullSecrets names the Secrets the kubelet uses to pull the stage image.
+	// They must be in the pipeline's namespace, where the worker pods run. Each name
+	// is a DNS-1123 subdomain. Empty leaves the field out.
+	ImagePullSecrets []string
+	// NodeSelector restricts the worker pods to nodes with these labels. Empty leaves the field out.
+	NodeSelector map[string]string
+	// Tolerations let the worker pods schedule onto tainted nodes. Empty leaves the field out.
+	Tolerations []Toleration
+	// TerminationGracePeriodSeconds is how long Kubernetes waits for a worker pod to stop
+	// before it kills it. It is 0 or more. Nil leaves the field out, and the orchestrator sets
+	// a default that leaves room for the drain.
+	TerminationGracePeriodSeconds *int64
+	// PodLabels and PodAnnotations are added to the worker pods' metadata. Keys are written sorted.
+	PodLabels, PodAnnotations map[string]string
+	// PodSecurityContext sets the security attributes of the whole worker pod. Nil leaves the
+	// field out.
+	PodSecurityContext *PodSecurityContext
+	// SecurityContext sets the security attributes of the worker container. Nil leaves the
+	// field out.
+	SecurityContext *SecurityContext
 }
 
 // Replicas is the replica range of a stage's workers.
@@ -98,6 +138,105 @@ type Replicas struct {
 	Min int
 	// Max is the highest replica count. It is at least 1 and at least Min.
 	Max int
+}
+
+// ResourceRequirements mirrors core/v1 ResourceRequirements. Quantities are strings in the
+// Kubernetes syntax, such as "500m" or "1Gi", and are written unchanged.
+type ResourceRequirements struct {
+	// Claims names entries of the pod's resourceClaims that the container uses.
+	Claims []ResourceClaim
+	// Limits is the most of each resource the container may use, by resource name.
+	Limits map[string]string
+	// Requests is the least of each resource the container needs, by resource name.
+	Requests map[string]string
+}
+
+// ResourceClaim mirrors core/v1 ResourceClaim.
+type ResourceClaim struct {
+	// Name is an entry of the pod's resourceClaims.
+	Name string
+	// Request selects one request of that claim. Empty uses all of them.
+	Request string
+}
+
+// Toleration mirrors core/v1 Toleration.
+type Toleration struct {
+	Effect   string // NoSchedule, PreferNoSchedule or NoExecute; empty matches all effects
+	Key      string // empty with operator Exists matches all keys
+	Operator string // Exists or Equal; empty is Equal
+	// TolerationSeconds is how long a NoExecute taint is tolerated. Nil tolerates it forever.
+	TolerationSeconds *int64
+	Value             string
+}
+
+// PodSecurityContext mirrors core/v1 PodSecurityContext. Pointer fields leave a value unset;
+// false and 0 are values.
+type PodSecurityContext struct {
+	AppArmorProfile          *AppArmorProfile
+	FSGroup                  *int64
+	FSGroupChangePolicy      string
+	RunAsGroup               *int64
+	RunAsNonRoot             *bool
+	RunAsUser                *int64
+	SELinuxChangePolicy      string
+	SELinuxOptions           *SELinuxOptions
+	SeccompProfile           *SeccompProfile
+	SupplementalGroups       []int64
+	SupplementalGroupsPolicy string
+	Sysctls                  []Sysctl
+	WindowsOptions           *WindowsSecurityContextOptions
+}
+
+// SecurityContext mirrors core/v1 SecurityContext. Pointer fields leave a value unset; false and
+// 0 are values.
+type SecurityContext struct {
+	AllowPrivilegeEscalation *bool
+	AppArmorProfile          *AppArmorProfile
+	Capabilities             *Capabilities
+	Privileged               *bool
+	ProcMount                string
+	ReadOnlyRootFilesystem   *bool
+	RunAsGroup               *int64
+	RunAsNonRoot             *bool
+	RunAsUser                *int64
+	SELinuxOptions           *SELinuxOptions
+	SeccompProfile           *SeccompProfile
+	WindowsOptions           *WindowsSecurityContextOptions
+}
+
+// AppArmorProfile mirrors core/v1 AppArmorProfile.
+type AppArmorProfile struct {
+	LocalhostProfile string // required with Type Localhost
+	Type             string // RuntimeDefault, Unconfined or Localhost
+}
+
+// SeccompProfile mirrors core/v1 SeccompProfile.
+type SeccompProfile struct {
+	LocalhostProfile string // required with Type Localhost
+	Type             string // RuntimeDefault, Unconfined or Localhost
+}
+
+// SELinuxOptions mirrors core/v1 SELinuxOptions.
+type SELinuxOptions struct {
+	Level, Role, Type, User string
+}
+
+// WindowsSecurityContextOptions mirrors core/v1 WindowsSecurityContextOptions.
+type WindowsSecurityContextOptions struct {
+	GMSACredentialSpec     string
+	GMSACredentialSpecName string
+	HostProcess            *bool
+	RunAsUserName          string
+}
+
+// Capabilities mirrors core/v1 Capabilities: Linux capabilities to add and drop.
+type Capabilities struct {
+	Add, Drop []string
+}
+
+// Sysctl mirrors core/v1 Sysctl, a kernel parameter of the pod.
+type Sysctl struct {
+	Name, Value string
 }
 
 // EnvVar is one environment variable of a stage's worker container. Value and
@@ -122,6 +261,22 @@ type EnvVarSource struct {
 	FieldRef *FieldRef
 	// ResourceFieldRef reads a resource request or limit of the worker container.
 	ResourceFieldRef *ResourceFieldRef
+	// FileKeyRef reads one key of an environment file that an init container wrote (the
+	// Kubernetes EnvFiles feature gate).
+	FileKeyRef *FileKeyRef
+}
+
+// FileKeyRef selects a key of an environment file in a volume. Every field is required.
+type FileKeyRef struct {
+	// Key is the key within the file.
+	Key string
+	// Optional leaves the variable unset when the file or key is missing. False leaves the
+	// field out.
+	Optional bool
+	// Path is the file within the volume.
+	Path string
+	// VolumeName is the pod volume that holds the file.
+	VolumeName string
 }
 
 // KeyRef selects one key of a Secret or ConfigMap.
@@ -136,18 +291,22 @@ type KeyRef struct {
 	Optional bool
 }
 
-// FieldRef selects a field of the worker pod (the Kubernetes downward API). The
-// manifest leaves apiVersion out; Kubernetes defaults it to v1.
+// FieldRef selects a field of the worker pod (the Kubernetes downward API).
 type FieldRef struct {
+	// APIVersion is the version FieldPath is written in. Empty leaves the field out, and
+	// Kubernetes uses v1.
+	APIVersion string
 	// FieldPath is metadata.name, metadata.namespace, metadata.uid, spec.nodeName,
 	// spec.serviceAccountName, status.hostIP, status.hostIPs, status.podIP,
 	// status.podIPs, metadata.labels['<key>'] or metadata.annotations['<key>'].
 	FieldPath string
 }
 
-// ResourceFieldRef selects a resource request or limit of the worker container. The
-// manifest leaves containerName out, which selects the worker container itself.
+// ResourceFieldRef selects a resource request or limit of a container of the worker pod.
 type ResourceFieldRef struct {
+	// ContainerName is the container whose resource is read. Empty leaves the field out, which
+	// selects the worker container itself.
+	ContainerName string
 	// Resource is limits.cpu, limits.memory, limits.ephemeral-storage, requests.cpu,
 	// requests.memory, requests.ephemeral-storage, or limits.hugepages-<size> or
 	// requests.hugepages-<size>.

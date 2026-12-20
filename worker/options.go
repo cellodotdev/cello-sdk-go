@@ -8,9 +8,11 @@ import (
 	"net/http"
 	"os"
 	"strconv"
+	"strings"
 	"time"
 
 	cello "github.com/cellodotdev/cello-sdk-go"
+	"github.com/cellodotdev/cello-sdk-go/internal/dnsname"
 )
 
 // Lifecycle says how long a worker process lives.
@@ -39,10 +41,16 @@ type RetryPolicy struct {
 	InitialDelay time.Duration // zero: 1s; doubles after every try
 }
 
+// Backoff is a retry delay that doubles from Initial up to Max.
+type Backoff struct {
+	Initial time.Duration // zero: 1s
+	Max     time.Duration // zero: 10s, or Initial when that is larger
+}
+
 // Options configures a Worker. The zero value is usable when CELLO_ORCHESTRATOR_URL is set.
 type Options struct {
 	BaseURL           string        // empty: CELLO_ORCHESTRATOR_URL
-	Name              string        // empty: os.Hostname(), "worker" if that fails
+	Name              string        // empty: HOSTNAME, else os.Hostname(), else "worker"
 	Lifecycle         Lifecycle     // zero: LongRunning
 	Capacity          int           // concurrent tasks of the shared pool; CELLO_WORKER_CAPACITY overrides; zero: 1
 	HTTPClient        *http.Client  // nil: &http.Client{}
@@ -52,14 +60,18 @@ type Options struct {
 	Logger            *slog.Logger  // nil: slog.Default()
 	// Credentials supplies the bearer token sent with every request. Nil: cello.CredentialsFromEnv,
 	// which reads CELLO_TOKEN_FILE or CELLO_TOKEN and sends nothing when neither is set.
+	// cello.NoCredentials{} sends nothing whatever the environment says.
 	Credentials cello.CredentialSource
+	// RegisterBackoff paces the retries of a registration that failed on the network or with a 5xx.
+	RegisterBackoff Backoff
 	// Metrics receives task starts and ends. Nil: no metrics.
 	Metrics Metrics
 	// OnFailure is called once for every result the worker is about to send as failed (handler
 	// errors, panics, a missing handler, an output that does not encode, an upload the
 	// orchestrator refused) with the task and the error, for error reporters such as Sentry. Its
 	// context carries the task (TaskFromContext) and is not cancelled with the handler's. A panic
-	// in the hook is recovered and logged. It is not called for results of status retry.
+	// in the hook is recovered and logged. It is not called for results of status retry. The error
+	// is the one the handler returned; never put task input or output in an error.
 	OnFailure func(ctx context.Context, t Task, err error)
 	// Interceptors wrap every handler; the first is the outermost.
 	Interceptors []Interceptor
@@ -68,9 +80,16 @@ type Options struct {
 	// 5s deregistration inside Kubernetes' default terminationGracePeriodSeconds of 30. Negative:
 	// wait without limit.
 	DrainTimeout time.Duration
-	// scope is the pipeline stage whose queue this worker serves, from CELLO_WORKER_NAMESPACE and
-	// CELLO_WORKER_PIPELINE. Nil: unscoped.
-	scope *scope
+	// Scope restricts the worker to the queue of one pipeline stage; the orchestrator then hands
+	// it only that stage's tasks. CELLO_WORKER_NAMESPACE and CELLO_WORKER_PIPELINE, both set,
+	// override it. Nil: unscoped.
+	Scope *Scope
+}
+
+// Scope names the pipeline stage whose task queue a worker serves.
+type Scope struct {
+	Namespace string // a DNS-1123 label
+	Pipeline  string // a DNS-1123 subdomain
 }
 
 // Registration limits of the protocol.
@@ -94,24 +113,53 @@ const (
 // maxDrainTimeoutSeconds is the longest drain timeout the environment accepts: one day.
 const maxDrainTimeoutSeconds = 86400
 
-// scope is the pipeline stage whose task queue a worker serves. The orchestrator hands such a
-// worker only the tasks of that queue.
-type scope struct {
-	namespace string
-	pipeline  string
+// resolveScope chooses the scope: both environment variables win over the option, neither
+// leaves the option (nil: unscoped), and only one is an error, as the orchestrator needs both to
+// name a queue. The chosen pair must be valid names, which the orchestrator checks again.
+func resolveScope(option *Scope) (*Scope, error) {
+	namespace, pipeline := os.Getenv(scopeNamespaceEnv), os.Getenv(scopePipelineEnv)
+	var chosen Scope
+	switch {
+	case namespace != "" && pipeline != "":
+		chosen = Scope{Namespace: namespace, Pipeline: pipeline}
+	case namespace != "" || pipeline != "":
+		return nil, errors.New("worker: CELLO_WORKER_NAMESPACE and CELLO_WORKER_PIPELINE must be set together")
+	case option == nil:
+		return nil, nil
+	default:
+		chosen = *option
+	}
+	if !dnsname.IsLabel(chosen.Namespace) {
+		return nil, fmt.Errorf("worker: scope namespace %q is not a DNS-1123 label", chosen.Namespace)
+	}
+	if !dnsname.IsSubdomain(chosen.Pipeline) {
+		return nil, fmt.Errorf("worker: scope pipeline %q is not a DNS-1123 subdomain", chosen.Pipeline)
+	}
+	return &chosen, nil
 }
 
-// resolveScope reads the scope from the environment. Neither variable set means no scope; setting
-// only one is an error, as the orchestrator needs both to name a queue.
-func resolveScope() (*scope, error) {
-	namespace, pipeline := os.Getenv(scopeNamespaceEnv), os.Getenv(scopePipelineEnv)
-	switch {
-	case namespace == "" && pipeline == "":
-		return nil, nil
-	case namespace == "" || pipeline == "":
-		return nil, errors.New("worker: CELLO_WORKER_NAMESPACE and CELLO_WORKER_PIPELINE must be set together")
+// Defaults of Options.RegisterBackoff.
+const (
+	defaultRegisterInitial = time.Second
+	defaultRegisterMax     = 10 * time.Second
+)
+
+// resolveBackoff fills the defaults of the registration backoff and rejects values that cannot
+// pace anything.
+func resolveBackoff(b Backoff) (Backoff, error) {
+	if b.Initial < 0 || b.Max < 0 {
+		return Backoff{}, errors.New("worker: register backoff must not be negative")
 	}
-	return &scope{namespace: namespace, pipeline: pipeline}, nil
+	if b.Initial == 0 {
+		b.Initial = defaultRegisterInitial
+	}
+	if b.Max == 0 {
+		b.Max = max(defaultRegisterMax, b.Initial)
+	}
+	if b.Max < b.Initial {
+		return Backoff{}, fmt.Errorf("worker: register backoff max %s is less than initial %s", b.Max, b.Initial)
+	}
+	return b, nil
 }
 
 // resolveDrainTimeout applies CELLO_WORKER_DRAIN_TIMEOUT_SECONDS over the option. Managed
@@ -119,10 +167,10 @@ func resolveScope() (*scope, error) {
 // Kubernetes kills the pod.
 func resolveDrainTimeout(option time.Duration) (time.Duration, error) {
 	raw, ok := os.LookupEnv(drainTimeoutEnv)
-	if !ok || raw == "" {
+	if !ok || strings.TrimSpace(raw) == "" {
 		return option, nil
 	}
-	n, err := strconv.Atoi(raw)
+	n, err := strconv.Atoi(strings.TrimSpace(raw))
 	if err != nil || n < 1 || n > maxDrainTimeoutSeconds {
 		return 0, fmt.Errorf("worker: %s=%q is not an integer from 1 to %d", drainTimeoutEnv, raw, maxDrainTimeoutSeconds)
 	}
@@ -132,8 +180,8 @@ func resolveDrainTimeout(option time.Duration) (time.Duration, error) {
 // resolveCapacity applies CELLO_WORKER_CAPACITY over the option, defaulting to 1, and checks the
 // range the orchestrator accepts at registration.
 func resolveCapacity(option int) (int, error) {
-	if raw, ok := os.LookupEnv(capacityEnv); ok && raw != "" {
-		n, err := strconv.Atoi(raw)
+	if raw, ok := os.LookupEnv(capacityEnv); ok && strings.TrimSpace(raw) != "" {
+		n, err := strconv.Atoi(strings.TrimSpace(raw))
 		if err != nil || n < minCapacity || n > maxCapacity {
 			return 0, fmt.Errorf("worker: %s=%q is not an integer from %d to %d", capacityEnv, raw, minCapacity, maxCapacity)
 		}

@@ -5,8 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 func TestNewResultBody(t *testing.T) {
@@ -23,7 +25,7 @@ func TestNewResultBody(t *testing.T) {
 		{name: "succeeded", output: map[string]int{"n": 1}, support: all, want: `{"status":"succeeded","output":{"n":1}}`},
 		{name: "nil output is JSON null", support: all, want: `{"status":"succeeded","output":null}`},
 		{name: "failed", err: boom, support: all, want: `{"status":"failed","error":{"message":"boom"}}`},
-		{name: "unencodable output", output: func() {}, support: all, want: `{"status":"failed","error":{"message":"encode output: json: unsupported type: func()"}}`},
+		{name: "unencodable output", output: func() {}, support: all, want: `{"status":"failed","error":{"message":"encode output: func() does not encode as JSON"}}`},
 		{name: "non-retryable", err: NonRetryable(boom), support: all, want: `{"status":"failed","error":{"message":"boom"},"retryable":false}`},
 		{name: "wrapped non-retryable", err: fmt.Errorf("ctx: %w", NonRetryable(boom)), support: all, want: `{"status":"failed","error":{"message":"ctx: boom"},"retryable":false}`},
 		{name: "joined non-retryable", err: errors.Join(errors.New("ctx"), NonRetryable(boom)), support: all, want: `{"status":"failed","error":{"message":"ctx\nboom"},"retryable":false}`},
@@ -69,5 +71,21 @@ func TestNewResultBody(t *testing.T) {
 func TestNonRetryableOfNilIsNil(t *testing.T) {
 	if err := NonRetryable(nil); err != nil {
 		t.Fatalf("NonRetryable(nil) = %v, want nil", err)
+	}
+}
+
+func TestMessageIsCutAtTheOrchestratorsLimit(t *testing.T) {
+	// "é" is two bytes; 4095 ASCII bytes put it across the limit at byte 4096.
+	long := errors.New(strings.Repeat("a", 4095) + "é" + strings.Repeat("b", 900))
+	got := messageOf(long)
+	if len(got) < maxMessageBytes-3 || len(got) > maxMessageBytes || !utf8.ValidString(got) {
+		t.Fatalf("message has %d bytes, valid UTF-8 %t; want 4093 to 4096 bytes and valid", len(got), utf8.ValidString(got))
+	}
+	if got := messageOf(errors.New("short")); got != "short" {
+		t.Fatalf("message = %q, want it unchanged", got)
+	}
+	body, _ := newResultBody(nil, long, outcomeSupport{})
+	if len(body.Error.Message) > maxMessageBytes {
+		t.Fatalf("result message has %d bytes, want at most %d", len(body.Error.Message), maxMessageBytes)
 	}
 }

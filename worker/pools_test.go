@@ -187,6 +187,24 @@ func TestScopeFromEnvironmentIsRegistered(t *testing.T) {
 	})
 }
 
+func TestScopeOptionIsRegistered(t *testing.T) {
+	t.Setenv("CELLO_WORKER_NAMESPACE", "")
+	t.Setenv("CELLO_WORKER_PIPELINE", "")
+	synctest.Test(t, func(t *testing.T) {
+		o := workertest.NewOrchestrator()
+		opts := worker.Options{Scope: &worker.Scope{Namespace: "shop", Pipeline: "checkout"}}
+		stop := startWorker(t, o, opts, func(w *worker.Worker) { w.Handle("echo", echo) })
+		waitFor(t, "registration", func() bool { return len(o.Registrations()) == 1 })
+		if err := stop(); err != nil {
+			t.Fatal(err)
+		}
+		scope, _ := registrationBody(t, o)["scope"].(map[string]any)
+		if scope["namespace"] != "shop" || scope["pipeline"] != "checkout" {
+			t.Fatalf("registered scope = %v, want namespace shop and pipeline checkout", scope)
+		}
+	})
+}
+
 func TestUnscopedRegistrationOmitsScope(t *testing.T) {
 	t.Setenv("CELLO_WORKER_NAMESPACE", "")
 	t.Setenv("CELLO_WORKER_PIPELINE", "")

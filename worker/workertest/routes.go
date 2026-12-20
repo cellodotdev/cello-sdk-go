@@ -9,6 +9,9 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/cellodotdev/cello-sdk-go/internal/dnsname"
+	"github.com/cellodotdev/cello-sdk-go/worker"
 )
 
 var (
@@ -75,6 +78,10 @@ func (o *Orchestrator) register(w http.ResponseWriter, r *http.Request) {
 		Capacity         *int            `json:"capacity"`
 		Lifecycle        string          `json:"lifecycle"`
 		ProtocolVersions json.RawMessage `json:"protocolVersions"`
+		Scope            *struct {
+			Namespace string `json:"namespace"`
+			Pipeline  string `json:"pipeline"`
+		} `json:"scope"`
 	}
 	if err := json.Unmarshal(body, &req); err != nil {
 		invalid(w, "decode body: %v", err)
@@ -109,6 +116,21 @@ func (o *Orchestrator) register(w http.ResponseWriter, r *http.Request) {
 		}
 		seen[name] = true
 	}
+	var scope *worker.Scope
+	if req.Scope != nil {
+		scope = &worker.Scope{Namespace: req.Scope.Namespace, Pipeline: req.Scope.Pipeline}
+		switch {
+		case scope.Namespace == "" || scope.Pipeline == "":
+			invalid(w, "scope needs namespace and pipeline")
+			return
+		case !dnsname.IsLabel(scope.Namespace):
+			invalid(w, "scope.namespace must be a DNS-1123 label")
+			return
+		case !dnsname.IsSubdomain(scope.Pipeline):
+			invalid(w, "scope.pipeline must be a DNS-1123 subdomain")
+			return
+		}
+	}
 	offered, err := o.negotiate(req.ProtocolVersions)
 	if err != nil {
 		invalid(w, "%v", err)
@@ -118,7 +140,7 @@ func (o *Orchestrator) register(w http.ResponseWriter, r *http.Request) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	id := o.nextID()
-	o.workers[id] = &workerState{id: id, version: offered.selected, capacity: capacity, tasks: slices.Clone(req.Tasks), single: req.Lifecycle == "single-task"}
+	o.workers[id] = &workerState{id: id, version: offered.selected, capacity: capacity, tasks: slices.Clone(req.Tasks), single: req.Lifecycle == "single-task", scope: scope}
 	versions := offered.listed
 	lifecycle := req.Lifecycle
 	if lifecycle == "" {
@@ -127,7 +149,7 @@ func (o *Orchestrator) register(w http.ResponseWriter, r *http.Request) {
 	defer o.notify()
 	o.regs = append(o.regs, Registration{
 		Name: req.Name, Tasks: slices.Clone(req.Tasks), Capacity: capacity, Lifecycle: lifecycle,
-		ProtocolVersions: versions, WorkerID: id,
+		ProtocolVersions: versions, WorkerID: id, Scope: scope,
 	})
 	resp := map[string]any{
 		"workerId":                 id,

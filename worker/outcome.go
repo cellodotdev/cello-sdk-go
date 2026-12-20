@@ -12,7 +12,8 @@ func (e nonRetryableError) Unwrap() error { return e.err }
 
 // NonRetryable marks err as final: the task ends failed whatever the stage's retry policy. It
 // returns nil for a nil err. Wrapping the result keeps the mark, because the runtime classifies
-// with errors.As.
+// with errors.As. Never put task input or output in err: its text is reported to the orchestrator
+// and shown to whoever reads the run.
 func NonRetryable(err error) error {
 	if err == nil {
 		return nil
@@ -20,7 +21,8 @@ func NonRetryable(err error) error {
 	return nonRetryableError{err: err}
 }
 
-// RetryError asks the orchestrator to deliver the task again instead of failing it.
+// RetryError asks the orchestrator to deliver the task again instead of failing it. Its text is
+// reported to the orchestrator: never put task input or output in Err.
 type RetryError struct {
 	After     time.Duration // wait this long before the next delivery; zero: use the stage's backoff
 	Uncounted bool          // the delivery does not count as an attempt
@@ -42,7 +44,8 @@ func (e *RetryError) Error() string {
 func (e *RetryError) Unwrap() error { return e.Err }
 
 // Retry asks for another delivery after the given delay without using up an attempt: the task
-// was not at fault, for example because a dependency was briefly unavailable.
+// was not at fault, for example because a dependency was briefly unavailable. Never put task input
+// or output in an error: its text is reported to the orchestrator.
 func Retry(after time.Duration) error {
 	return &RetryError{After: after, Uncounted: true}
 }

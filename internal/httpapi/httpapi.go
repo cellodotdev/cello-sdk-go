@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -47,6 +48,19 @@ func ParseBaseURL(raw string) (string, error) {
 		return "", fmt.Errorf("%q: host is empty", raw)
 	}
 	return strings.TrimRight(raw, "/"), nil
+}
+
+// ResolveCredentials turns the Credentials option of a worker or client into the source the
+// transport uses: nil reads the environment, cello.NoCredentials sends nothing, anything else is
+// used as given. A nil result means no Authorization header.
+func ResolveCredentials(src cello.CredentialSource) (cello.CredentialSource, error) {
+	switch src.(type) {
+	case nil:
+		return cello.CredentialsFromEnv()
+	case cello.NoCredentials:
+		return nil, nil
+	}
+	return src, nil
 }
 
 // Do sends r and passes the body of a 2xx response to read, which may be nil. It returns the
@@ -88,7 +102,7 @@ func (c *Client) do(ctx context.Context, r Request, read func(io.Reader) error) 
 		if err != nil {
 			return 0, fmt.Errorf("credentials for %s %s: %w", r.Method, r.Path, err)
 		}
-		if !validHeaderValue(token) {
+		if !ValidHeaderValue(token) {
 			// Rejected here, not by net/http: its error would count as a transport failure and be retried.
 			return 0, fmt.Errorf("credentials for %s %s: the token contains characters that cannot be sent in a header", r.Method, r.Path)
 		}
@@ -104,7 +118,7 @@ func (c *Client) do(ctx context.Context, r Request, read func(io.Reader) error) 
 	defer resp.Body.Close()
 
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
-		e := &cello.Error{Status: resp.StatusCode}
+		e := &cello.Error{Status: resp.StatusCode, RetryAfter: retryAfter(resp.Header)}
 		var payload struct {
 			Code  string `json:"code"`
 			Error string `json:"error"`
@@ -123,8 +137,18 @@ func (c *Client) do(ctx context.Context, r Request, read func(io.Reader) error) 
 	return resp.StatusCode, nil
 }
 
-// validHeaderValue reports whether s can be a header field value: no control characters except tab.
-func validHeaderValue(s string) bool {
+// retryAfter reads Retry-After as a whole number of seconds. The orchestrator sends nothing
+// else; an empty, signed, HTTP-date or overflowing value counts as absent, and so does zero.
+func retryAfter(h http.Header) time.Duration {
+	n, err := strconv.ParseUint(strings.TrimSpace(h.Get("Retry-After")), 10, 32)
+	if err != nil {
+		return 0
+	}
+	return time.Duration(n) * time.Second
+}
+
+// ValidHeaderValue reports whether s can be a header field value: no control characters except tab.
+func ValidHeaderValue(s string) bool {
 	for _, r := range s {
 		if (r < 0x20 && r != '\t') || r == 0x7f {
 			return false

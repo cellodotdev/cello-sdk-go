@@ -46,7 +46,8 @@ func newResultBody(output any, handlerErr error, support outcomeSupport) (result
 		if err == nil {
 			return resultBody{Status: "succeeded", Output: raw}, nil
 		}
-		handlerErr = fmt.Errorf("encode output: %w", err)
+		// The encoder's text can quote the output; the type is enough to find the bug.
+		handlerErr = fmt.Errorf("encode output: %T does not encode as JSON", output)
 	}
 	failed := resultBody{Status: "failed", Error: &resultError{Message: messageOf(handlerErr)}}
 
@@ -88,13 +89,29 @@ func retryBody(handlerErr error, retry *RetryError, support outcomeSupport) (res
 	return body, nil
 }
 
-// messageOf is the error.message of a result. The protocol rejects a failed result with an empty
-// message, so an error without text is described by its type instead.
+// maxMessageBytes is how much of an error message the orchestrator keeps (task.error.message in
+// the OpenAPI document); the rest of a longer one is dropped there, so it is not sent.
+const maxMessageBytes = 4096
+
+// messageOf is the error.message of a result, cut to maxMessageBytes. The protocol rejects a
+// failed result with an empty message, so an error without text is described by its type instead.
 func messageOf(err error) string {
-	if msg := err.Error(); msg != "" {
-		return msg
+	msg := err.Error()
+	if msg == "" {
+		return fmt.Sprintf("handler returned an error without a message (%T)", err)
 	}
-	return fmt.Sprintf("handler returned an error without a message (%T)", err)
+	return cutUTF8(msg, maxMessageBytes)
+}
+
+// cutUTF8 shortens s to at most n bytes without ending in the middle of a character.
+func cutUTF8(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return s[:n]
 }
 
 // encodedSize is the size of the JSON body the result is sent as.
@@ -116,10 +133,7 @@ func fitMessage(body resultBody, limit int64) resultBody {
 	message := body.Error.Message
 	for size := encodedSize(body); size > limit && message != ""; size = encodedSize(body) {
 		cut := int(min(size-limit, int64(len(message))))
-		message = message[:len(message)-cut]
-		for message != "" && !utf8.ValidString(message) {
-			message = message[:len(message)-1] // do not end in the middle of a character
-		}
+		message = cutUTF8(message, len(message)-cut)
 		body.Error = &resultError{Message: message}
 	}
 	if body.Error.Message == "" && body.Status == "failed" {

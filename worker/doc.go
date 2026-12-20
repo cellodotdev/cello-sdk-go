@@ -31,7 +31,7 @@
 //
 // Workers that the orchestrator manages set CELLO_WORKER_NAMESPACE and CELLO_WORKER_PIPELINE,
 // which scope the worker to one pipeline stage's queue and are sent at registration (set both or
-// neither), and CELLO_WORKER_DRAIN_TIMEOUT_SECONDS (1 to 86400), which overrides
+// neither; Options.Scope sets the same in code and the variables win), and CELLO_WORKER_DRAIN_TIMEOUT_SECONDS (1 to 86400), which overrides
 // Options.DrainTimeout so that the drain ends before the pod's grace period does.
 //
 // # Run
@@ -41,6 +41,7 @@
 // orchestrator rejects the registration, or when the session is lost in the
 // single-task lifecycle. A long-running worker registers again after losing its session.
 // A single-task worker's Run returns after its one task: nil when it succeeded, an error
-// that satisfies errors.Is(err, ErrTaskFailed) when it failed. ExitCode maps these to a
+// that satisfies errors.Is(err, ErrTaskFailed) when it failed, and ErrTaskFailedFinal as well when
+// it failed without retry. ExitCode maps these to a
 // process status and Main does the whole job.
 package worker
