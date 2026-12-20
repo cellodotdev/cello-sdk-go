@@ -6,6 +6,7 @@ All notable changes to this module are recorded here, following [Keep a Changelo
 
 ### Added
 
+- `Worker.OnShutdown` registers cleanup hooks that run in order after the worker stopped, whether `Run` returns nil or an error.
 - `worker.ErrTaskFailedFinal` and exit code 3 (`worker.ExitTaskFailedFinal`) for a single-task worker whose task failed with `NonRetryable`, so a Kubernetes Job can stop retrying it. The error still satisfies `ErrTaskFailed`.
 - `cello.Error.RetryAfter` reads the `Retry-After` header; `cello.ErrRateLimited` classifies 429 answers, which are never retried.
 - `workertest.Request.At` is the arrival time of a request.

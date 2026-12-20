@@ -48,6 +48,7 @@ type Worker struct {
 	handlers map[string]Handler
 	limits   map[string]int // pool size of the task names registered with Limit
 	regErr   error          // first Handle problem, returned by Run
+	hooks    []func(ctx context.Context) error
 	started  bool
 }
 
@@ -179,6 +180,47 @@ func (w *Worker) addHandler(name string, h Handler, opts []HandleOption) error {
 	return nil
 }
 
+// OnShutdown registers cleanup to run when Run stops: after every task has finished or been
+// cancelled and the worker deregistered, whether Run returns nil or an error, including a
+// rejected registration. Hooks run once, in the order registered, with a context that is not
+// cancelled by the shutdown. A hook that returns an error or panics is logged and the next one
+// still runs. Registering after Run started changes nothing.
+func (w *Worker) OnShutdown(cleanup func(ctx context.Context) error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.started {
+		w.o.Logger.Error("shutdown hook registered after Run; ignored")
+		return
+	}
+	if cleanup == nil {
+		if w.regErr == nil {
+			w.regErr = errors.New("worker: OnShutdown: cleanup is nil")
+		}
+		return
+	}
+	w.hooks = append(w.hooks, cleanup)
+}
+
+// runShutdownHooks runs the hooks in order. The caller's ctx may be cancelled, as it is on a
+// graceful shutdown, which is when cleanup matters most.
+func (w *Worker) runShutdownHooks(ctx context.Context, hooks []func(ctx context.Context) error) {
+	ctx = context.WithoutCancel(ctx)
+	for _, hook := range hooks {
+		w.runShutdownHook(ctx, hook)
+	}
+}
+
+func (w *Worker) runShutdownHook(ctx context.Context, hook func(ctx context.Context) error) {
+	defer func() {
+		if r := recover(); r != nil {
+			w.o.Logger.ErrorContext(ctx, "shutdown hook panicked", "panic", fmt.Sprint(r))
+		}
+	}()
+	if err := hook(ctx); err != nil {
+		w.o.Logger.ErrorContext(ctx, "shutdown hook failed", "error", err)
+	}
+}
+
 // HandleOption changes how a handler is registered.
 type HandleOption func(*handleConfig)
 
@@ -211,7 +253,9 @@ func (w *Worker) Run(ctx context.Context) error {
 		return errors.New("worker: no handlers registered")
 	}
 	w.started = true
+	hooks := slices.Clone(w.hooks)
 	w.mu.Unlock()
+	defer w.runShutdownHooks(ctx, hooks)
 
 	pools, err := w.pools()
 	if err != nil {
