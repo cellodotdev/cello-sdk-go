@@ -295,6 +295,7 @@ Cello ships a black-box conformance runner for the worker protocol ([`worker-v1.
 
 | SDK version | Worker protocol | Tested against cello | Pipeline CRD |
 | --- | --- | --- | --- |
+| `v0.5.0` | 1.0, 1.1 | `0.3.0` | `cello.dev/v1alpha1` |
 | `v0.4.0` | 1.0, 1.1 | `0.3.0` | `cello.dev/v1alpha1` |
 
 The worker runtime offers both protocol versions at registration and uses what the orchestrator selects; features that need 1.1 are used only when the register response advertises them. The "tested against" column is `cello.version`, the build the conformance job and the CRD copy in `test/crd` are pinned to. Cello's [version compatibility policy](https://github.com/cellodotdev/cello/blob/main/docs/compatibility.md) governs what a cello release may change.

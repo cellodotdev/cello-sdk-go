@@ -4,6 +4,8 @@ All notable changes to this module are recorded here, following [Keep a Changelo
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-20
+
 ### Added
 
 - Examples: `examples/single-task` (a Job worker and its exit codes), `examples/trigger` (start a run and wait for it) and a `shout` pipeline with a Job-mode worker in `examples/pipelines`.
@@ -73,5 +75,6 @@ First release.
 - Test kit (`worker/workertest`): in-memory orchestrator and `workertest.Run`.
 - Conformance: a worker image that passes cello's protocol conformance suite, run in CI against the version in `cello.version`.
 
-[Unreleased]: https://github.com/cellodotdev/cello-sdk-go/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/cellodotdev/cello-sdk-go/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/cellodotdev/cello-sdk-go/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/cellodotdev/cello-sdk-go/releases/tag/v0.4.0
