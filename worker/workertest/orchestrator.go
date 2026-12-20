@@ -9,13 +9,16 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/cellodotdev/cello-sdk-go/worker"
 )
 
-// defaultFeatures are the eight features of protocol 1.1.
-var defaultFeatures = []string{"stop-list", "deadline", "result-retry", "stage-pause", "task-metadata", "drain", "payload-ref", "trace-context"}
+// defaultFeatures are the nine features of protocol 1.1.
+var defaultFeatures = []string{"stop-list", "deadline", "result-retry", "stage-pause", "task-metadata", "drain", "payload-ref", "trace-context", "queue-scope"}
 
 type config struct {
 	features      []string
@@ -61,6 +64,7 @@ type Registration struct {
 	Lifecycle        string
 	ProtocolVersions []string
 	WorkerID         string
+	Scope            *worker.Scope // nil: the worker registered without a scope
 }
 
 // Request is one request the orchestrator received, in arrival order.
@@ -75,6 +79,7 @@ type failure struct {
 	method, suffix string
 	left           int
 	status         int
+	retryAfter     int // seconds; zero: the status default; negative: no header
 }
 
 type workerState struct {
@@ -84,6 +89,7 @@ type workerState struct {
 	tasks    []string
 	single   bool
 	draining bool
+	scope    *worker.Scope
 }
 
 type taskState struct {
@@ -174,34 +180,38 @@ func (o *Orchestrator) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	o.mu.Lock()
 	o.reqs = append(o.reqs, Request{Method: r.Method, Path: r.URL.Path, Body: body, Header: r.Header.Clone()})
-	status := o.injectedFailure(r)
+	f := o.injectedFailure(r)
 	o.mu.Unlock()
-	if status != 0 {
-		writeFailure(w, r, status)
+	if f != nil {
+		writeFailure(w, r, f.status, f.retryAfter)
 		return
 	}
 	o.mux.ServeHTTP(w, r)
 }
 
-// injectedFailure consumes one FailNext rule that matches r and returns its status. Callers hold o.mu.
-func (o *Orchestrator) injectedFailure(r *http.Request) int {
+// injectedFailure consumes one FailNext rule that matches r and returns it. Callers hold o.mu.
+func (o *Orchestrator) injectedFailure(r *http.Request) *failure {
 	for _, f := range o.failures {
 		if f.left > 0 && f.method == r.Method && strings.HasSuffix(r.URL.Path, f.suffix) {
 			f.left--
-			return f.status
+			return f
 		}
 	}
-	return 0
+	return nil
 }
 
-func writeFailure(w http.ResponseWriter, r *http.Request, status int) {
+// writeFailure answers with the protocol's error body for status. 429 and 503 carry the
+// Retry-After the orchestrator sends: 1 second for a rate limit and a draining orchestrator, 5
+// seconds for an unavailable one. retryAfter overrides it: negative sends no header.
+func writeFailure(w http.ResponseWriter, r *http.Request, status, retryAfter int) {
 	code := "internal"
 	msg := "internal error"
+	wait := 0
 	switch status {
 	case http.StatusBadRequest:
 		code, msg = "invalid_request", "invalid request"
 	case http.StatusUnauthorized:
-		code, msg = "unauthorized", "unauthorized"
+		code, msg = "unauthenticated", "unauthenticated"
 	case http.StatusForbidden:
 		code, msg = "forbidden", "forbidden"
 	case http.StatusConflict:
@@ -213,16 +223,36 @@ func writeFailure(w http.ResponseWriter, r *http.Request, status int) {
 		}
 	case http.StatusRequestEntityTooLarge:
 		code, msg = "payload_too_large", "payload too large"
+	case http.StatusTooManyRequests:
+		code, msg, wait = "rate_limited", "rate limited", 1
+	case http.StatusServiceUnavailable:
+		code, msg, wait = "unavailable", "unavailable", 5
+		if strings.HasSuffix(r.URL.Path, "/poll") {
+			code, msg, wait = "shutting_down", "shutting down", 1
+		}
+	}
+	if retryAfter != 0 {
+		wait = max(retryAfter, 0)
+	}
+	if wait > 0 {
+		w.Header().Set("Retry-After", strconv.Itoa(wait))
 	}
 	writeError(w, status, code, msg)
 }
 
 // FailNext makes the next n requests with the given method whose path ends in pathSuffix answer
-// status with the protocol's error body, without touching any state.
+// status with the protocol's error body, without touching any state. A 429 or 503 carries the
+// Retry-After the orchestrator sends: 1 second, or 5 for a 503 that is not a poll's.
 func (o *Orchestrator) FailNext(method, pathSuffix string, n, status int) {
+	o.FailNextRetryAfter(method, pathSuffix, n, status, 0)
+}
+
+// FailNextRetryAfter is FailNext with a chosen Retry-After header, in seconds. Zero keeps the
+// default of the status; a negative value sends no header.
+func (o *Orchestrator) FailNextRetryAfter(method, pathSuffix string, n, status, retryAfterSeconds int) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	o.failures = append(o.failures, &failure{method: method, suffix: pathSuffix, left: n, status: status})
+	o.failures = append(o.failures, &failure{method: method, suffix: pathSuffix, left: n, status: status, retryAfter: retryAfterSeconds})
 }
 
 // notify wakes every held poll and WaitResults. Callers hold o.mu.

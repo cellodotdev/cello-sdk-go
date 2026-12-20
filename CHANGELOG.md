@@ -6,7 +6,12 @@ All notable changes to this module are recorded here, following [Keep a Changelo
 
 ### Added
 
+- `workertest`: `FailNextRetryAfter`, `Task.Priority`, `Task.InputByReference`, `Registration.Scope`, `Result.RetryRequested` and `Result.RateLimited`. The fake validates and records the registration `scope` and advertises the `queue-scope` feature.
 - `worker.Options.Scope` scopes a worker to one pipeline stage's queue in code; `CELLO_WORKER_NAMESPACE` and `CELLO_WORKER_PIPELINE` override it. The namespace and pipeline names are checked before registration.
+
+### Changed
+
+- `workertest` answers 401 with code `unauthenticated`, and 429 and 503 with the orchestrator's codes and `Retry-After` header (1 second, 5 for a 503 that is not a poll's).
 
 ## [0.4.0] - 2026-12-14
 

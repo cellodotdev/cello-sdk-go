@@ -13,10 +13,14 @@ type Task struct {
 	Input       any // JSON-encoded; a json.RawMessage is used as is
 	Attempt     int
 	MaxAttempts int
-	Deadline    time.Time
-	RunID       string // when set, the task is a pipeline task and carries the origin fields
-	Namespace   string
-	Pipeline    string
+	Priority    int // sent as the assigned task's priority
+	// InputByReference hands the input out as inputRef even when it is small. It needs
+	// WithPayloadLimits with a maxPayload above 0.
+	InputByReference bool
+	Deadline         time.Time
+	RunID            string // when set, the task is a pipeline task and carries the origin fields
+	Namespace        string
+	Pipeline         string
 
 	StageIndex, BatchIndex, BatchCount int
 	Traceparent, Tracestate            string
@@ -53,6 +57,13 @@ func (r Result) DecodeOutput(v any) error {
 	return nil
 }
 
+// RetryRequested reports a result of status retry.
+func (r Result) RetryRequested() bool { return r.Status == "retry" }
+
+// RateLimited reports a retry result that also paused the stage, which is how a handler reports
+// a rate limit.
+func (r Result) RateLimited() bool { return r.RetryRequested() && r.PauseStage }
+
 // assignedTask is the AssignedTask object of a poll response.
 type assignedTask struct {
 	ID          string          `json:"id"`
@@ -76,7 +87,7 @@ type assignedTask struct {
 
 func (t *taskState) assigned() assignedTask {
 	a := assignedTask{
-		ID: t.ID, Name: t.Name, Input: t.input, Attempt: t.attempt, MaxAttempts: t.MaxAttempts,
+		ID: t.ID, Name: t.Name, Input: t.input, Attempt: t.attempt, MaxAttempts: t.MaxAttempts, Priority: t.Priority,
 		Traceparent: t.Traceparent, Tracestate: t.Tracestate,
 	}
 	if t.inputRef {
@@ -104,6 +115,9 @@ func (o *Orchestrator) Enqueue(t Task) string {
 	}
 	o.mu.Lock()
 	defer o.mu.Unlock()
+	if t.InputByReference && o.cfg.maxPayload == 0 {
+		panic(fmt.Sprintf("workertest: task %q: InputByReference needs WithPayloadLimits with maxPayload above 0", t.Name))
+	}
 	if t.ID == "" {
 		t.ID = o.nextID()
 	}
@@ -114,7 +128,7 @@ func (o *Orchestrator) Enqueue(t Task) string {
 		Task: t, state: stateQueued, input: input, seq: len(o.order),
 		// attempt counts assignments; Attempt 3 given by the caller means the third delivery.
 		attempt:  max(t.Attempt-1, 0),
-		inputRef: o.cfg.maxPayload > 0 && int64(len(input)) > o.cfg.maxInline,
+		inputRef: t.InputByReference || (o.cfg.maxPayload > 0 && int64(len(input)) > o.cfg.maxInline),
 	}
 	if !t.Deadline.IsZero() {
 		ts.timeout = time.Until(t.Deadline)
