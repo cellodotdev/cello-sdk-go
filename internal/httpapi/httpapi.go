@@ -102,7 +102,7 @@ func (c *Client) do(ctx context.Context, r Request, read func(io.Reader) error) 
 		if err != nil {
 			return 0, fmt.Errorf("credentials for %s %s: %w", r.Method, r.Path, err)
 		}
-		if !validHeaderValue(token) {
+		if !ValidHeaderValue(token) {
 			// Rejected here, not by net/http: its error would count as a transport failure and be retried.
 			return 0, fmt.Errorf("credentials for %s %s: the token contains characters that cannot be sent in a header", r.Method, r.Path)
 		}
@@ -147,8 +147,8 @@ func retryAfter(h http.Header) time.Duration {
 	return time.Duration(n) * time.Second
 }
 
-// validHeaderValue reports whether s can be a header field value: no control characters except tab.
-func validHeaderValue(s string) bool {
+// ValidHeaderValue reports whether s can be a header field value: no control characters except tab.
+func ValidHeaderValue(s string) bool {
 	for _, r := range s {
 		if (r < 0x20 && r != '\t') || r == 0x7f {
 			return false

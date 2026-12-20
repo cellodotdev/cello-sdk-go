@@ -6,6 +6,7 @@ All notable changes to this module are recorded here, following [Keep a Changelo
 
 ### Added
 
+- `client` covers every operation of the orchestrator API: `GetPipeline`, `ListQueues`, `ListRunEvents`, `ListRunTasks`, `RetryRun`, `ListAuditRecords`, `EnqueueTask`, `GetTask` and `ListWorkers`, with their types. A test compares the client's routes with the OpenAPI documents pinned from cello in `test/contract`; `scripts/pin-cello.sh` pins and checks them.
 - `pipeline.Worker` covers the whole worker block of the Pipeline CRD: `Mode` (`pipeline.Deployment` or `pipeline.Job`), `Resources`, `ServiceAccountName`, `NodeSelector`, `Tolerations`, `TerminationGracePeriodSeconds`, `PodLabels`, `PodAnnotations`, `PodSecurityContext` and `SecurityContext`, with hand-written mirrors of the core/v1 types, plus `EnvVarSource.FileKeyRef`, `FieldRef.APIVersion` and `ResourceFieldRef.ContainerName`. `Validate` checks the mode rules (replicas, capacity and `maxParallel`), label and annotation keys, and the service account name.
 - `Pipeline.Warnings` lists deprecations (`PerAvailableWorker`); `pipeline.Main` prints them to stderr as `warning: ...` lines.
 - `worker.Options.RegisterBackoff` sets the delays between registration retries (1s doubling to 10s by default).
@@ -19,6 +20,7 @@ All notable changes to this module are recorded here, following [Keep a Changelo
 
 ### Changed
 
+- `client.TriggerRun` rejects an idempotency key, concurrency key or trace header that cannot be sent as a header value before it sends anything, naming the header and not the value.
 - Breaking: `pipeline.Worker.Replicas` is a `*pipeline.Replicas`, as a Job worker must not set it. Write `Replicas: &pipeline.Replicas{Min: 1, Max: 5}`.
 - The default worker name is `HOSTNAME` (the pod name in Kubernetes) before `os.Hostname()`.
 - `CELLO_WORKER_CAPACITY` and `CELLO_WORKER_DRAIN_TIMEOUT_SECONDS` ignore surrounding white space.

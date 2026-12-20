@@ -32,7 +32,7 @@ fail() {
 }
 
 if [ -n "${CELLO_SRC:-}" ]; then
-  scripts/pin-cello.sh --check "$TAG" "$CELLO_SRC" || fail "the checkout $CELLO_SRC is not at $TAG"
+  scripts/pin-cello.sh --check "$TAG" "$CELLO_SRC" || fail "the checkout $CELLO_SRC is not at $TAG, or the pinned files differ from it"
   docker build -q -f "$CELLO_SRC/docker/orchestrator.Dockerfile" -t "$ORCHESTRATOR" "$CELLO_SRC" || fail "cannot build the orchestrator image from $CELLO_SRC"
   docker build -q -f "$CELLO_SRC/docker/conformance.Dockerfile" -t "$RUNNER" "$CELLO_SRC" || fail "cannot build the runner image from $CELLO_SRC"
 else

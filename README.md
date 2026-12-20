@@ -24,6 +24,7 @@ go get github.com/cellodotdev/cello-sdk-go
 | `conformance/worker` | worker image for cello's conformance runner |
 | `contrib/celloprom`, `contrib/cellootel` | Prometheus and OpenTelemetry adapters (separate modules) |
 | `test/crd` | envtest validation of generated manifests (separate module) |
+| `test/contract` | the OpenAPI documents pinned from cello, which `client/contract_test.go` compares the client's operations with |
 
 ## Commands
 
@@ -84,7 +85,9 @@ A managed worker also serves one queue: `CELLO_WORKER_NAMESPACE` and `CELLO_WORK
 
 ## Orchestrator client
 
-`client` starts pipeline runs, waits for them, cancels them and lists runs and pipelines. It
+`client` calls every operation of the orchestrator API: it starts pipeline runs, waits for them,
+cancels and retries them, reads their events and tasks, and reads pipelines, queues, audit records,
+workers and (development only) bare tasks. It
 reads `CELLO_ORCHESTRATOR_URL` when `Options.BaseURL` is empty.
 
 Trigger a run and wait for its result:
@@ -284,9 +287,9 @@ Durations render with `time.Duration.String()`, for example `"30m0s"` or `"10s"`
 
 Cello ships a black-box conformance runner for the worker protocol ([`worker-v1.md`](https://github.com/cellodotdev/cello/blob/main/docs/protocol/worker-v1.md), "Conformance suite"). The `conformance` CI job runs it against [`conformance/worker`](conformance/worker), a worker built from this module, and fails when any of the eleven scenarios fails. The scenario report is uploaded as the workflow artifact `conformance-report`, and the job is a required check on pull requests.
 
-- **The pin.** `cello.version` holds the cello image tag (today `0.3.0`, a cello release). The job pulls `ghcr.io/cellodotdev/cello-orchestrator:<tag>` and `ghcr.io/cellodotdev/cello-conformance:<tag>`. The Pipeline CRD in `test/crd/testdata` is pinned to the same version.
+- **The pin.** `cello.version` holds the cello image tag (today `0.3.0`, a cello release). The job pulls `ghcr.io/cellodotdev/cello-orchestrator:<tag>` and `ghcr.io/cellodotdev/cello-conformance:<tag>`. The Pipeline CRD in `test/crd/testdata` and the OpenAPI documents in `test/contract/testdata` are pinned to the same version.
 - **Run it locally** (Docker running): `make conformance`. To build cello from a checkout at the pinned version: `CELLO_SRC=../cello make conformance`. `make conformance-negative` runs a worker that never heartbeats and passes only when the runner reports `FAIL heartbeat:`. Reports land in `.build/conformance/`.
-- **Bump the pin.** Check out cello at the new version and run `make pin-cello version=<tag> src=<checkout>`. It checks that the checkout is at the tag, writes `cello.version` and copies the CRD. Review the diff of `test/crd/testdata`, then run `make check test-crd conformance`.
+- **Bump the pin.** Check out cello at the new version and run `make pin-cello version=<tag> src=<checkout>`. It checks that the checkout is at the tag, writes `cello.version` and copies the CRD and the two OpenAPI documents. Review the diff of `test/crd/testdata` and `test/contract/testdata`, then run `make check test-crd conformance`.
 
 ## Compatibility
 

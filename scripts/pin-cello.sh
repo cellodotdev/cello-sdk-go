@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
 # Pins the cello version the SDK is tested against: writes cello.version and refreshes
-# the Pipeline CRD that test/crd validates against. The checkout must be at the tag,
-# so the pin always names exactly the code whose CRD gets copied.
-# With --check it only verifies that the checkout is at the tag, which is what
-# conformance.sh does before it builds cello from a local checkout.
+# the Pipeline CRD that test/crd validates against and the two OpenAPI documents that
+# client/contract_test.go compares the client with. The checkout must be at the tag,
+# so the pin always names exactly the code whose files get copied.
+# With --check it verifies that the checkout is at the tag and that the pinned files are
+# byte copies of the checkout's, which is what conformance.sh does before it builds
+# cello from a local checkout.
 # Usage: scripts/pin-cello.sh [--check] <tag> <cello checkout>
 set -euo pipefail
 
@@ -40,16 +42,35 @@ else
   exit 2
 fi
 
+crd_src="$src/deploy/k8s/crds/cello.dev_pipelines.yaml"
+crd_pin="$root/test/crd/testdata/cello.dev_pipelines.yaml"
+orchestrator_src="$src/docs/protocol/orchestrator-v1.openapi.yaml"
+orchestrator_pin="$root/test/contract/testdata/orchestrator-v1.openapi.yaml"
+worker_src="$src/docs/protocol/worker-v1.openapi.yaml"
+worker_pin="$root/test/contract/testdata/worker-v1.openapi.yaml"
+
 if $check_only; then
+  for pair in "$crd_pin:$crd_src" "$orchestrator_pin:$orchestrator_src" "$worker_pin:$worker_src"; do
+    pinned=${pair%%:*}
+    source=${pair#*:}
+    if ! cmp -s "$pinned" "$source"; then
+      echo "pin-cello: $pinned differs from $source" >&2
+      exit 1
+    fi
+  done
   exit 0
 fi
 
-crd="$src/deploy/k8s/crds/cello.dev_pipelines.yaml"
-if [ ! -f "$crd" ]; then
-  echo "pin-cello: $crd does not exist; is $src a cello checkout?" >&2
-  exit 1
-fi
+for source in "$crd_src" "$orchestrator_src" "$worker_src"; do
+  if [ ! -f "$source" ]; then
+    echo "pin-cello: $source does not exist; is $src a cello checkout?" >&2
+    exit 1
+  fi
+done
 
-printf '%s\n' "$tag" > "$root/cello.version"
-cp "$crd" "$root/test/crd/testdata/cello.dev_pipelines.yaml"
+printf '%s\n' "${tag#v}" > "$root/cello.version"
+mkdir -p "$root/test/contract/testdata"
+cp "$crd_src" "$crd_pin"
+cp "$orchestrator_src" "$orchestrator_pin"
+cp "$worker_src" "$worker_pin"
 echo "pinned cello $tag"
