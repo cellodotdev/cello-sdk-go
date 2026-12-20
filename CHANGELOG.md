@@ -6,6 +6,7 @@ All notable changes to this module are recorded here, following [Keep a Changelo
 
 ### Added
 
+- Examples: `examples/single-task` (a Job worker and its exit codes), `examples/trigger` (start a run and wait for it) and a `shout` pipeline with a Job-mode worker in `examples/pipelines`.
 - `client` covers every operation of the orchestrator API: `GetPipeline`, `ListQueues`, `ListRunEvents`, `ListRunTasks`, `RetryRun`, `ListAuditRecords`, `EnqueueTask`, `GetTask` and `ListWorkers`, with their types. A test compares the client's routes with the OpenAPI documents pinned from cello in `test/contract`; `scripts/pin-cello.sh` pins and checks them.
 - `pipeline.Worker` covers the whole worker block of the Pipeline CRD: `Mode` (`pipeline.Deployment` or `pipeline.Job`), `Resources`, `ServiceAccountName`, `NodeSelector`, `Tolerations`, `TerminationGracePeriodSeconds`, `PodLabels`, `PodAnnotations`, `PodSecurityContext` and `SecurityContext`, with hand-written mirrors of the core/v1 types, plus `EnvVarSource.FileKeyRef`, `FieldRef.APIVersion` and `ResourceFieldRef.ContainerName`. `Validate` checks the mode rules (replicas, capacity and `maxParallel`), label and annotation keys, and the service account name.
 - `Pipeline.Warnings` lists deprecations (`PerAvailableWorker`); `pipeline.Main` prints them to stderr as `warning: ...` lines.

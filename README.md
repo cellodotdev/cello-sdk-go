@@ -20,7 +20,7 @@ go get github.com/cellodotdev/cello-sdk-go
 | `worker`, `worker/workertest` | worker runtime and its test kit |
 | `pipeline` | pipeline types, validation and manifest generation |
 | `client` | orchestrator API client |
-| `examples` | `hello` worker, `pipelines` generator |
+| `examples` | `hello` and `single-task` workers, `pipelines` generator, `trigger` client |
 | `conformance/worker` | worker image for cello's conformance runner |
 | `contrib/celloprom`, `contrib/cellootel` | Prometheus and OpenTelemetry adapters (separate modules) |
 | `test/crd` | envtest validation of generated manifests (separate module) |
@@ -74,7 +74,7 @@ A managed worker also serves one queue: `CELLO_WORKER_NAMESPACE` and `CELLO_WORK
 
 ## Single-task workers and exit codes
 
-`worker.Options{Lifecycle: worker.SingleTask}` registers a worker that handles one task and exits, for Kubernetes Jobs. It needs capacity 1 and takes no `Limit`. `Run` returns after the orchestrator accepted the first result and does not deregister: the orchestrator removes the worker itself. `worker.Main` turns the outcome into an exit status that a Job can read; `worker.ExitCode(err)` does the same for code that calls `Run` itself.
+`worker.Options{Lifecycle: worker.SingleTask}` registers a worker that handles one task and exits, for Kubernetes Jobs. It needs capacity 1 and takes no `Limit`. `Run` returns after the orchestrator accepted the first result and does not deregister: the orchestrator removes the worker itself. `worker.Main` turns the outcome into an exit status that a Job can read; `worker.ExitCode(err)` does the same for code that calls `Run` itself. A complete example is [`examples/single-task`](examples/single-task/main.go); the `shout` pipeline of [`examples/pipelines`](examples/pipelines/main.go) runs it with `Worker: &pipeline.Worker{Mode: pipeline.Job}`.
 
 | Exit code | Constant | Meaning |
 | --- | --- | --- |
@@ -90,7 +90,7 @@ cancels and retries them, reads their events and tasks, and reads pipelines, que
 workers and (development only) bare tasks. It
 reads `CELLO_ORCHESTRATOR_URL` when `Options.BaseURL` is empty.
 
-Trigger a run and wait for its result:
+Trigger a run and wait for its result (a command-line version is [`examples/trigger`](examples/trigger/main.go)):
 
 ```go
 c, err := client.New(client.Options{})
