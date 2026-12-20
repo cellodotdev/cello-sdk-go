@@ -25,12 +25,29 @@ func TestSingleTaskExitCodes(t *testing.T) {
 		wantCode int
 		wantErr  string
 		wantIs   error
+		features []string // not nil: the features the fake advertises
+		notFinal bool     // the error must not satisfy ErrTaskFailedFinal
 	}{
 		{name: "succeeded", handler: echo, wantCode: 0},
 		{
 			name:     "failed",
 			handler:  func(context.Context, worker.Task) (any, error) { return nil, errors.New("boom") },
 			wantCode: 1, wantErr: "worker: task failed: boom", wantIs: worker.ErrTaskFailed,
+		},
+		{
+			name: "failed without retry",
+			handler: func(context.Context, worker.Task) (any, error) {
+				return nil, worker.NonRetryable(errors.New("bad input"))
+			},
+			wantCode: 3, wantErr: "worker: task failed without retry: bad input", wantIs: worker.ErrTaskFailedFinal,
+		},
+		{
+			name:     "failed without retry on an orchestrator without result-retry",
+			features: []string{},
+			handler: func(context.Context, worker.Task) (any, error) {
+				return nil, worker.NonRetryable(errors.New("bad input"))
+			},
+			wantCode: 1, wantErr: "worker: task failed: bad input", wantIs: worker.ErrTaskFailed, notFinal: true,
 		},
 		{
 			name:     "asked for a retry",
@@ -45,7 +62,11 @@ func TestSingleTaskExitCodes(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
-				o := workertest.NewOrchestrator()
+				var opts []workertest.Option
+				if tt.features != nil {
+					opts = append(opts, workertest.WithFeatures(tt.features...))
+				}
+				o := workertest.NewOrchestrator(opts...)
 				h := startHandle(t, o, worker.Options{Lifecycle: worker.SingleTask}, func(w *worker.Worker) { w.Handle("work", tt.handler) })
 				if tt.before != nil {
 					waitFor(t, "registration", func() bool { return len(o.Registrations()) == 1 })
@@ -62,6 +83,12 @@ func TestSingleTaskExitCodes(t *testing.T) {
 				}
 				if tt.wantIs != nil && !errors.Is(err, tt.wantIs) {
 					t.Fatalf("Run error = %v, want errors.Is %v", err, tt.wantIs)
+				}
+				if tt.notFinal && errors.Is(err, worker.ErrTaskFailedFinal) {
+					t.Fatalf("Run error = %v, want it not to satisfy ErrTaskFailedFinal", err)
+				}
+				if tt.wantCode == 3 && !errors.Is(err, worker.ErrTaskFailed) {
+					t.Fatalf("Run error = %v, want it to satisfy ErrTaskFailed as well", err)
 				}
 				if order(o, http.MethodDelete, "/v1/workers/") >= 0 && tt.name != "session lost before the task" {
 					t.Fatal("single-task worker called DELETE: the orchestrator removes it with its first result")
@@ -157,6 +184,8 @@ func TestExitCode(t *testing.T) {
 	}{
 		{nil, worker.ExitOK},
 		{worker.ErrTaskFailed, worker.ExitTaskFailed},
+		{worker.ErrTaskFailedFinal, worker.ExitTaskFailedFinal},
+		{fmt.Errorf("%w: boom", worker.ErrTaskFailedFinal), worker.ExitTaskFailedFinal},
 		{fmt.Errorf("%w: boom", worker.ErrTaskFailed), worker.ExitTaskFailed},
 		{worker.ErrSessionLost, worker.ExitError},
 		{errors.New("worker: register: 400"), worker.ExitError},

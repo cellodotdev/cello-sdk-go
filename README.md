@@ -79,6 +79,7 @@ A managed worker also serves one queue: `CELLO_WORKER_NAMESPACE` and `CELLO_WORK
 | 0 | `worker.ExitOK` | the task succeeded, or a long-running worker shut down gracefully |
 | 1 | `worker.ExitTaskFailed` | the task failed or asked for a retry (`errors.Is(err, worker.ErrTaskFailed)`) |
 | 2 | `worker.ExitError` | anything else: invalid options or registration, rejected registration, lost session |
+| 3 | `worker.ExitTaskFailedFinal` | the task failed without retry: `worker.NonRetryable`, reported as such (`errors.Is(err, worker.ErrTaskFailedFinal)`, which also satisfies `ErrTaskFailed`) |
 
 ## Orchestrator client
 

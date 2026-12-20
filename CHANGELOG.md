@@ -6,6 +6,7 @@ All notable changes to this module are recorded here, following [Keep a Changelo
 
 ### Added
 
+- `worker.ErrTaskFailedFinal` and exit code 3 (`worker.ExitTaskFailedFinal`) for a single-task worker whose task failed with `NonRetryable`, so a Kubernetes Job can stop retrying it. The error still satisfies `ErrTaskFailed`.
 - `cello.Error.RetryAfter` reads the `Retry-After` header; `cello.ErrRateLimited` classifies 429 answers, which are never retried.
 - `workertest.Request.At` is the arrival time of a request.
 - `workertest`: `FailNextRetryAfter`, `Task.Priority`, `Task.InputByReference`, `Registration.Scope`, `Result.RetryRequested` and `Result.RateLimited`. The fake validates and records the registration `scope` and advertises the `queue-scope` feature.

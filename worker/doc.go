@@ -41,6 +41,7 @@
 // orchestrator rejects the registration, or when the session is lost in the
 // single-task lifecycle. A long-running worker registers again after losing its session.
 // A single-task worker's Run returns after its one task: nil when it succeeded, an error
-// that satisfies errors.Is(err, ErrTaskFailed) when it failed. ExitCode maps these to a
+// that satisfies errors.Is(err, ErrTaskFailed) when it failed, and ErrTaskFailedFinal as well when
+// it failed without retry. ExitCode maps these to a
 // process status and Main does the whole job.
 package worker

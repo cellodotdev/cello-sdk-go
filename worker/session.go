@@ -817,7 +817,8 @@ func sleep(ctx context.Context, d time.Duration) bool {
 }
 
 // singleTaskError is what Run returns for the result that ended a single-task worker: nil for
-// success, otherwise an error that satisfies errors.Is(err, ErrTaskFailed).
+// success, otherwise an error that satisfies errors.Is(err, ErrTaskFailed), and also
+// ErrTaskFailedFinal when the result told the orchestrator not to retry the task.
 func singleTaskError(body resultBody) error {
 	if body.Status == "succeeded" {
 		return nil
@@ -826,5 +827,22 @@ func singleTaskError(body resultBody) error {
 	if body.Error != nil {
 		message = body.Error.Message
 	}
-	return fmt.Errorf("%w: %s", ErrTaskFailed, message)
+	return taskFailedError{final: body.Retryable != nil && !*body.Retryable, message: message}
+}
+
+// taskFailedError is the error of a single-task worker whose task did not succeed.
+type taskFailedError struct {
+	final   bool // the result was sent with retryable false
+	message string
+}
+
+func (e taskFailedError) Error() string {
+	if e.final {
+		return "worker: task failed without retry: " + e.message
+	}
+	return "worker: task failed: " + e.message
+}
+
+func (e taskFailedError) Is(target error) bool {
+	return target == ErrTaskFailed || (e.final && target == ErrTaskFailedFinal)
 }
