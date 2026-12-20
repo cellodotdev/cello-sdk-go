@@ -13,6 +13,7 @@ All notable changes to this module are recorded here, following [Keep a Changelo
 
 ### Changed
 
+- Error messages the worker reports no longer repeat task data: an input that does not decode as the typed handler's `In` reports the task, the type and the offset of the JSON error; a panic reports `panic: value of type T`; an output that does not encode reports its type. The worker's log carries the full text (`input does not decode`, `handler panicked` with the stack).
 - The worker waits out the `Retry-After` of a 503 on registration, heartbeat, poll and result calls; a result or upload call that was told when to come back does not use up its retry attempts. `client.WaitRun` waits at least the `Retry-After` of an unavailable poll.
 - `workertest` answers 401 with code `unauthenticated`, and 429 and 503 with the orchestrator's codes and `Retry-After` header (1 second, 5 for a 503 that is not a poll's).
 

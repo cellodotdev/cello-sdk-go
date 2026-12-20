@@ -46,7 +46,8 @@ func newResultBody(output any, handlerErr error, support outcomeSupport) (result
 		if err == nil {
 			return resultBody{Status: "succeeded", Output: raw}, nil
 		}
-		handlerErr = fmt.Errorf("encode output: %w", err)
+		// The encoder's text can quote the output; the type is enough to find the bug.
+		handlerErr = fmt.Errorf("encode output: %T does not encode as JSON", output)
 	}
 	failed := resultBody{Status: "failed", Error: &resultError{Message: messageOf(handlerErr)}}
 

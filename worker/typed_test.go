@@ -60,7 +60,7 @@ func TestTypedHandlerFailures(t *testing.T) {
 			register: func(w *worker.Worker) {
 				worker.Register(w, "score", func(context.Context, scoreInput) (scoreOutput, error) { return scoreOutput{}, nil })
 			},
-			wantPrefix: "decode input:", wantNonRetry: true,
+			wantPrefix: "task score: input does not decode as worker_test.scoreInput: type error at offset", wantNonRetry: true,
 		},
 		{
 			name: "output that cannot be encoded", input: scoreInput{},
@@ -69,7 +69,7 @@ func TestTypedHandlerFailures(t *testing.T) {
 					return struct{ F func() }{F: func() {}}, nil
 				})
 			},
-			wantPrefix: "encode output:",
+			wantPrefix: "encode output: struct { F func() } does not encode as JSON",
 		},
 	}
 	for _, tt := range tests {

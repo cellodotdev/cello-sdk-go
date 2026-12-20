@@ -60,7 +60,8 @@ type Options struct {
 	// errors, panics, a missing handler, an output that does not encode, an upload the
 	// orchestrator refused) with the task and the error, for error reporters such as Sentry. Its
 	// context carries the task (TaskFromContext) and is not cancelled with the handler's. A panic
-	// in the hook is recovered and logged. It is not called for results of status retry.
+	// in the hook is recovered and logged. It is not called for results of status retry. The error
+	// is the one the handler returned; never put task input or output in an error.
 	OnFailure func(ctx context.Context, t Task, err error)
 	// Interceptors wrap every handler; the first is the outermost.
 	Interceptors []Interceptor

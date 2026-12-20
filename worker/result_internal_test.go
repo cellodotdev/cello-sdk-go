@@ -23,7 +23,7 @@ func TestNewResultBody(t *testing.T) {
 		{name: "succeeded", output: map[string]int{"n": 1}, support: all, want: `{"status":"succeeded","output":{"n":1}}`},
 		{name: "nil output is JSON null", support: all, want: `{"status":"succeeded","output":null}`},
 		{name: "failed", err: boom, support: all, want: `{"status":"failed","error":{"message":"boom"}}`},
-		{name: "unencodable output", output: func() {}, support: all, want: `{"status":"failed","error":{"message":"encode output: json: unsupported type: func()"}}`},
+		{name: "unencodable output", output: func() {}, support: all, want: `{"status":"failed","error":{"message":"encode output: func() does not encode as JSON"}}`},
 		{name: "non-retryable", err: NonRetryable(boom), support: all, want: `{"status":"failed","error":{"message":"boom"},"retryable":false}`},
 		{name: "wrapped non-retryable", err: fmt.Errorf("ctx: %w", NonRetryable(boom)), support: all, want: `{"status":"failed","error":{"message":"ctx: boom"},"retryable":false}`},
 		{name: "joined non-retryable", err: errors.Join(errors.New("ctx"), NonRetryable(boom)), support: all, want: `{"status":"failed","error":{"message":"ctx\nboom"},"retryable":false}`},

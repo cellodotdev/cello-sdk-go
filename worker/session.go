@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"runtime/debug"
 	"slices"
 	"sync"
 	"time"
@@ -566,7 +567,9 @@ func (s *session) invoke(ctx context.Context, task Task) (output any, err error)
 	}
 	defer func() {
 		if r := recover(); r != nil {
-			output, err = nil, fmt.Errorf("panic: %v", r)
+			// The value may hold task data, so only its type is reported; the log has the rest.
+			s.taskLog(task).ErrorContext(ctx, "handler panicked", "panic", fmt.Sprint(r), "stack", string(debug.Stack()))
+			output, err = nil, fmt.Errorf("panic: value of type %T", r)
 		}
 	}()
 	// The first interceptor is the outermost, so wrap from the last.
